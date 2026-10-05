@@ -1,0 +1,457 @@
+import { parseConfigYaml, serializeConfigYaml } from '../../src/lib/config/schema.js';
+import type { StagedDriveRoot } from '../../src/lib/drive/folders.js';
+import type { CurrentInvoiceSource } from '../../src/lib/drive/invoiceCatalog.js';
+import { DriveInvoiceStore, type FinalizationInput } from '../../src/lib/drive/invoiceStore.js';
+import { finalizedFilename } from '../../src/lib/invoice/finalization.js';
+import {
+  buildInvoiceSource,
+  fingerprintInvoiceSource,
+  sha256Hex,
+} from '../../src/lib/invoice/sourceFingerprint.js';
+import { DriveError } from '../../src/lib/drive/types.js';
+import type { AppConfig, Invoice } from '../../src/lib/types.js';
+import { appConfig, studio } from '../helpers/config-fixtures.js';
+import { deferred } from '../helpers/deferred.js';
+import {
+  MemoryDriveApi,
+  memoryFile,
+  memoryFolder,
+  type MemoryDriveFile,
+} from './memoryDriveApi.js';
+
+const ROOT_ID = 'invoice-root';
+const FINAL_ID = 'invoice-final';
+const CONFIG_ID = 'invoice-config';
+const CONFIG_NAME = 'lotus-invoices-config.yaml';
+const PDF_BYTES = Uint8Array.from([37, 80, 68, 70, 45, 49, 46, 55, 10, 49]);
+const UPDATED_PDF_BYTES = Uint8Array.from([...PDF_BYTES, 10, 50]);
+
+/** A root folder plus its Final child. */
+function rootFolders(id: string, name: string): [MemoryDriveFile, MemoryDriveFile] {
+  return [memoryFolder(id, name, ['root']), memoryFolder(`${id}-final`, 'Final', [id])];
+}
+
+function config(sequence = 8): AppConfig {
+  return appConfig({
+    calendarId: 'calendar-id',
+    studios: { 'Studio A': studio({ fullName: 'Studio A GmbH' }) },
+    invoiceSequenceByYear: sequence === 0 ? {} : { '2026': sequence },
+  });
+}
+
+function configFile(value = config(), overrides: Partial<MemoryDriveFile> = {}): MemoryDriveFile {
+  const bytes = new TextEncoder().encode(serializeConfigYaml(value));
+  return memoryFile({
+    id: CONFIG_ID,
+    name: CONFIG_NAME,
+    mimeType: 'application/yaml',
+    parents: [ROOT_ID],
+    size: String(bytes.byteLength),
+    properties: { lotusConfigSchema: '1' },
+    bytes,
+    ...overrides,
+    ...(overrides.id == null ? {} : { etag: `"${overrides.id}-v1"` }),
+  });
+}
+
+function storedSequence(api: MemoryDriveApi) {
+  return parseConfigYaml(new TextDecoder().decode(api.file(CONFIG_ID).bytes)).invoiceSequenceByYear;
+}
+
+function configDiscoveryRequests(api: MemoryDriveApi) {
+  return api.listRequests().filter(({ query }) => query.includes(`name = '${CONFIG_NAME}'`));
+}
+
+const homeRoot = memoryFolder(ROOT_ID, 'Lotus Invoices', ['root']);
+const homeFinal = memoryFolder(FINAL_ID, 'Final', [ROOT_ID]);
+
+function staged(rootFile: MemoryDriveFile, finalFolder: MemoryDriveFile): StagedDriveRoot {
+  return {
+    root: { folderId: rootFile.id, driveId: null, folderName: rootFile.name },
+    rootFile,
+    finalFolder,
+  };
+}
+
+function configuredDrive(...extraFiles: MemoryDriveFile[]): MemoryDriveFile[] {
+  return [homeRoot, homeFinal, configFile(), ...extraFiles];
+}
+
+function invoice(invoiceNumber?: string): Invoice {
+  return {
+    studioName: 'Studio A',
+    invoicePeriod: { from: '2026-08-01', to: '2026-08-31' },
+    generatedAt: '2026-08-24T12:00:00.000Z',
+    issueDate: '2026-08-24',
+    classes: [],
+    totalClasses: 0,
+    totalAmount: 0,
+    ...(invoiceNumber === undefined ? {} : { invoiceNumber }),
+  };
+}
+
+function finalizationInput(monthKey = '2026-08'): FinalizationInput {
+  const month = monthKey.slice(5);
+  const lastDay = month === '09' ? '30' : '31';
+  return {
+    key: { studioSlug: 'studio-a', monthKey },
+    invoice: {
+      ...invoice(),
+      invoicePeriod: { from: `${monthKey}-01`, to: `${monthKey}-${lastDay}` },
+    },
+    classes: [],
+    config: config(),
+  };
+}
+
+const finalizedInvoice = invoice('8/2026');
+const SOURCE: CurrentInvoiceSource = {
+  key: { studioSlug: 'studio-a', monthKey: '2026-08' },
+  studioName: 'Studio A',
+  invoice: finalizedInvoice,
+  classes: [],
+  config: config(),
+  fingerprint: await fingerprintInvoiceSource(
+    buildInvoiceSource({
+      config: config(),
+      classes: [],
+      invoice: finalizedInvoice,
+      calendarId: 'calendar-id',
+      invoiceNumber: '8/2026',
+    })
+  ),
+};
+
+async function managedPdf(sourceSha256 = SOURCE.fingerprint.sourceSha256) {
+  const pdfSha = await sha256Hex(PDF_BYTES);
+  const properties = {
+    lotusSchema: '1',
+    lotusCalendarHash: SOURCE.fingerprint.calendarSha256,
+    lotusStudioSlug: 'studio-a',
+    lotusMonth: '2026-08',
+    lotusInvoiceNumber: '8/2026',
+    lotusSourceSha256: sourceSha256,
+    lotusPdfSha256: pdfSha,
+    lotusOperationId: 'existing-operation',
+  };
+  return memoryFile({
+    id: 'existing-pdf',
+    name: finalizedFilename('studio-a', '2026', '08', '8/2026'),
+    parents: [FINAL_ID],
+    size: String(PDF_BYTES.byteLength),
+    sha256Checksum: pdfSha,
+    properties,
+    bytes: PDF_BYTES,
+  });
+}
+
+function makeStore(
+  api: MemoryDriveApi,
+  renderFinalPdf = vi.fn(async () => new Uint8Array(PDF_BYTES))
+): DriveInvoiceStore {
+  return new DriveInvoiceStore(api, { renderFinalPdf, createOperationId: () => 'operation-1' });
+}
+
+describe('DriveInvoiceStore cloud configuration', () => {
+  it('allocates above scanned invoices when an older settings save rolled the counter back', async () => {
+    const api = new MemoryDriveApi(configuredDrive(await managedPdf()));
+    api.replaceFile(configFile(config(7)));
+    const store = makeStore(api);
+    await store.adoptRecoveryCandidate(CONFIG_ID, []);
+
+    const finalized = await store.finalize(finalizationInput('2026-09'));
+
+    expect(finalized.entry.invoiceNumber).toBe('9/2026');
+    expect(finalized.snapshot.config.config.invoiceSequenceByYear['2026']).toBe(9);
+  });
+
+  it('publishes an exact pointed configuration before resolving invoice folders', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const store = makeStore(api);
+
+    const loadedConfig = await store.loadConfigByFileId(CONFIG_ID);
+
+    expect(loadedConfig.file.id).toBe(CONFIG_ID);
+    expect(loadedConfig.config.calendarId).toBe('calendar-id');
+    expect(api.listRequests()).toEqual([]);
+
+    const snapshot = await store.loadInvoicesForConfig(loadedConfig, []);
+
+    expect(snapshot.config).toEqual(loadedConfig);
+    expect(snapshot.stagedRoot.root.folderId).toBe(ROOT_ID);
+  });
+
+  it('loads the pointed configuration and root without whole-Drive discovery', async () => {
+    const api = new MemoryDriveApi(
+      configuredDrive(
+        ...rootFolders('other-root', 'Other'),
+        configFile(config(), { id: 'other-config', parents: ['other-root'] })
+      )
+    );
+
+    const snapshot = await makeStore(api).adoptRecoveryCandidate(CONFIG_ID, []);
+
+    expect(snapshot.config.file.id).toBe(CONFIG_ID);
+    expect(snapshot.stagedRoot.root.folderId).toBe(ROOT_ID);
+    expect(snapshot.stagedRoot.finalFolder.id).toBe(FINAL_ID);
+    expect(configDiscoveryRequests(api)).toEqual([]);
+  });
+
+  it('rescans changed invoice sources without reloading config or root folders', async () => {
+    const api = new MemoryDriveApi(configuredDrive(await managedPdf()));
+    const store = makeStore(api);
+    await store.adoptRecoveryCandidate(CONFIG_ID, []);
+    api.clearListRequests();
+
+    const rescanned = await store.rescanInvoices([SOURCE]);
+
+    expect(rescanned.scan.entries.map(({ state }) => state)).toEqual(['fresh']);
+    expect(api.listRequests()).toHaveLength(1);
+    expect(api.listRequests()[0].query).toContain(`'${FINAL_ID}' in parents`);
+  });
+
+  it('refresh follows the pointed file ID across moves and unrelated configurations', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const store = makeStore(api);
+    await store.adoptRecoveryCandidate(CONFIG_ID, []);
+    for (const file of rootFolders('moved-root', 'Renamed Invoices')) api.addFile(file);
+    api.addFile(configFile(config(), { id: 'other-config' }));
+    api.replaceFile(configFile(config(23), { parents: ['moved-root'] }));
+
+    const refreshed = await store.refresh([]);
+
+    expect(refreshed.config.file.id).toBe(CONFIG_ID);
+    expect(refreshed.config.config.invoiceSequenceByYear).toEqual({ '2026': 23 });
+    expect(refreshed.stagedRoot.root.folderName).toBe('Renamed Invoices');
+    expect(configDiscoveryRequests(api)).toEqual([]);
+  });
+
+  it('discovers every validated recovery candidate without selecting one', async () => {
+    const api = new MemoryDriveApi([
+      homeRoot,
+      homeFinal,
+      configFile({ ...config(), calendarName: 'Zulu Calendar' }),
+      ...rootFolders('second-root', 'Alpha Invoices'),
+      configFile(
+        { ...config(), calendarName: 'Alpha Calendar' },
+        { id: 'second-config', parents: ['second-root'] }
+      ),
+    ]);
+    const store = makeStore(api);
+
+    const recovery = await store.discoverRecovery();
+
+    expect(recovery.issues).toEqual([]);
+    expect(recovery.candidates).toMatchObject([
+      {
+        fileId: 'second-config',
+        root: { folderName: 'Alpha Invoices' },
+        calendarName: 'Alpha Calendar',
+      },
+      { fileId: CONFIG_ID, root: { folderName: 'Lotus Invoices' }, calendarName: 'Zulu Calendar' },
+    ]);
+    await expect(store.refresh([])).rejects.toMatchObject({ code: 'invalidState' });
+  });
+
+  it('reports invalid recovery candidates and adopts only the explicitly selected ID', async () => {
+    const api = new MemoryDriveApi(
+      configuredDrive(
+        ...rootFolders('bad-root', 'Bad'),
+        configFile(config(), {
+          id: 'bad-config',
+          parents: ['bad-root'],
+          bytes: new TextEncoder().encode('not: [valid'),
+        })
+      )
+    );
+    const store = makeStore(api);
+
+    const recovery = await store.discoverRecovery();
+    const adopted = await store.adoptRecoveryCandidate(CONFIG_ID, []);
+
+    expect(recovery.candidates.map(({ fileId }) => fileId)).toEqual([CONFIG_ID]);
+    expect(recovery.issues).toMatchObject([{ fileId: 'bad-config' }]);
+    expect(adopted.config.file.id).toBe(CONFIG_ID);
+    expect((await store.refresh([])).config.file.id).toBe(CONFIG_ID);
+  });
+
+  it('creates the unified config inside a newly activated root', async () => {
+    const store = makeStore(new MemoryDriveApi([homeRoot, homeFinal]));
+
+    const snapshot = await store.activateRoot(staged(homeRoot, homeFinal), [], config(0));
+
+    expect(snapshot.config.file.name).toBe(CONFIG_NAME);
+    expect(snapshot.config.file.parents).toEqual([ROOT_ID]);
+    expect(snapshot.config.config.invoiceSequenceByYear).toEqual({});
+  });
+
+  it('moves the same config file ID without changing its content', async () => {
+    const [secondRoot, secondFinal] = rootFolders('second-root', 'Second Root');
+    const api = new MemoryDriveApi(configuredDrive(secondRoot, secondFinal));
+    const store = makeStore(api);
+    const before = (await store.adoptRecoveryCandidate(CONFIG_ID, []))!.config.config;
+    api.clearListRequests();
+
+    const moved = await store.activateRoot(staged(secondRoot, secondFinal), []);
+
+    expect(moved.config.file.id).toBe(CONFIG_ID);
+    expect(moved.config.file.parents).toEqual([secondRoot.id]);
+    expect(moved.config.config).toEqual(before);
+    expect(configDiscoveryRequests(api)).toEqual([]);
+  });
+});
+
+describe('DriveInvoiceStore finalization', () => {
+  async function loadedStore(api: MemoryDriveApi, render?: Parameters<typeof makeStore>[1]) {
+    const store = makeStore(api, render);
+    await store.adoptRecoveryCandidate(CONFIG_ID, [SOURCE]);
+    return store;
+  }
+
+  it('allocates a new number after a conditional write conflict', async () => {
+    const api = new MemoryDriveApi(configuredDrive(), { generatedIds: ['generated-1'] });
+    const originalUpdate = api.updateFile.bind(api);
+    vi.spyOn(api, 'updateFile').mockImplementationOnce(async (request) => {
+      await originalUpdate(request);
+      throw new DriveError('conflict', 'stale ETag', false, 412, request.fileId);
+    });
+    const store = await loadedStore(api);
+
+    const result = await store.finalize(finalizationInput());
+
+    expect(result.entry.invoiceNumber).toBe('10/2026');
+    expect(result.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 10 });
+  });
+
+  it('reserves the number before uploading the PDF', async () => {
+    const api = new MemoryDriveApi(configuredDrive(), { generatedIds: ['generated-1'] });
+    const store = await loadedStore(api);
+
+    const result = await store.finalize(finalizationInput());
+
+    expect(result.entry).toMatchObject({ invoiceNumber: '9/2026', state: 'fresh' });
+    expect(result.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 9 });
+    const mutations = api.mutations();
+    expect(mutations.indexOf('config:sequence:if-match')).toBeLessThan(
+      mutations.indexOf('pdf:create:generated-1')
+    );
+  });
+
+  it.each(['render', 'upload'] as const)(
+    'does not reuse the reserved number when %s fails',
+    async (failure) => {
+      const api = new MemoryDriveApi(configuredDrive());
+      const render = vi.fn(async () => new Uint8Array(PDF_BYTES));
+      if (failure === 'render') render.mockRejectedValueOnce(new Error('render failed'));
+      else {
+        vi.spyOn(api, 'createFile').mockRejectedValueOnce(
+          new DriveError('offline', 'network down', true)
+        );
+      }
+      const store = await loadedStore(api, render);
+
+      await expect(store.finalize(finalizationInput())).rejects.toThrow();
+      expect(storedSequence(api)).toEqual({ '2026': 9 });
+
+      const retried = await store.finalize(finalizationInput());
+      expect(retried.entry.invoiceNumber).toBe('10/2026');
+      expect(retried.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 10 });
+    }
+  );
+
+  it('reserves distinct numbers when two devices finalize before either uploads', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const bothRendering = deferred();
+    let rendering = 0;
+    const render = vi.fn(async () => {
+      if (++rendering === 2) bothRendering.resolve();
+      await bothRendering.promise;
+      return PDF_BYTES;
+    });
+    const stores = await Promise.all([loadedStore(api, render), loadedStore(api, render)]);
+
+    const results = await Promise.all([
+      stores[0].finalize(finalizationInput('2026-08')),
+      stores[1].finalize(finalizationInput('2026-09')),
+    ]);
+
+    expect(results.map(({ entry }) => entry.invoiceNumber).sort()).toEqual(['10/2026', '9/2026']);
+    expect(storedSequence(api)).toEqual({ '2026': 10 });
+    expect(results.every(({ entry }) => entry.state === 'fresh')).toBe(true);
+  });
+
+  it('accepts a later reservation before the first device verifies its config write', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const stores = await Promise.all([loadedStore(api), loadedStore(api)]);
+    const reserved = deferred();
+    const resume = deferred();
+    const update = api.updateFile.bind(api);
+    vi.spyOn(api, 'updateFile').mockImplementationOnce(async (request) => {
+      const result = await update(request);
+      reserved.resolve();
+      await resume.promise;
+      return result;
+    });
+    const first = stores[0].finalize(finalizationInput('2026-08'));
+    await reserved.promise;
+    const second = await stores[1].finalize(finalizationInput('2026-09')).finally(resume.resolve);
+
+    expect((await first).entry.invoiceNumber).toBe('9/2026');
+    expect(second.entry.invoiceNumber).toBe('10/2026');
+    expect(storedSequence(api)).toEqual({ '2026': 10 });
+  });
+
+  it.each(['finalize', 'refinalize'] as const)(
+    'rejects %s with obsolete business settings before rendering or writing',
+    async (operation) => {
+      const api = new MemoryDriveApi(
+        configuredDrive(...(operation === 'refinalize' ? [await managedPdf('0'.repeat(64))] : []))
+      );
+      const render = vi.fn(async () => PDF_BYTES);
+      const store = await loadedStore(api, render);
+      const snapshot = await store.refresh([SOURCE]);
+      const changed = { ...config(), teacher: { ...config().teacher, name: 'Updated Teacher' } };
+      api.replaceFile(configFile(changed, { version: '2', etag: '"invoice-config-v2"' }));
+
+      const result =
+        operation === 'finalize'
+          ? store.finalize(finalizationInput())
+          : store.refinalize(finalizationInput(), snapshot.scan.entries[0]);
+
+      await expect(result).rejects.toMatchObject({
+        code: 'conflict',
+        snapshot: { config: { config: { teacher: { name: 'Updated Teacher' } } } },
+      });
+      expect(render).not.toHaveBeenCalled();
+      expect(api.mutations()).toEqual([]);
+    }
+  );
+
+  it('rejects an existing studio/month before consuming another number', async () => {
+    const api = new MemoryDriveApi(configuredDrive(await managedPdf()));
+    const store = await loadedStore(api);
+
+    await expect(store.finalize(finalizationInput())).rejects.toMatchObject({ code: 'duplicate' });
+    expect(storedSequence(api)).toEqual({ '2026': 8 });
+    expect(api.mutations()).toEqual([]);
+  });
+
+  it('re-finalizes in place without changing the sequence', async () => {
+    const existing = await managedPdf('0'.repeat(64));
+    const api = new MemoryDriveApi(configuredDrive(existing));
+    const store = makeStore(
+      api,
+      vi.fn(async () => new Uint8Array(UPDATED_PDF_BYTES))
+    );
+    const snapshot = await store.adoptRecoveryCandidate(CONFIG_ID, [SOURCE]);
+    const stale = snapshot!.scan.entries.find((entry) => entry.file.id === existing.id)!;
+
+    const result = await store.refinalize(finalizationInput(), stale);
+
+    expect(result.entry.file.id).toBe(existing.id);
+    expect(result.entry.invoiceNumber).toBe('8/2026');
+    expect(result.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 8 });
+    expect(api.file(existing.id).bytes).toEqual(UPDATED_PDF_BYTES);
+    expect(api.mutations()).toContain(`pdf:update:${existing.id}`);
+  });
+});

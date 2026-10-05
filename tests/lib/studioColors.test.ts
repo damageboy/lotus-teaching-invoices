@@ -9,37 +9,22 @@ import {
 describe('PALETTE_HEX', () => {
   it('has 6 entries, all valid hex', () => {
     expect(PALETTE_HEX).toHaveLength(6);
-    for (const h of PALETTE_HEX) {
-      expect(h).toMatch(/^#[0-9a-fA-F]{6}$/);
-    }
+    for (const h of PALETTE_HEX) expect(h).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
 });
 
 describe('studioColor', () => {
-  it('returns an object with backgroundColor, color, borderColor', () => {
-    const s = studioColor('My Studio');
-    expect(s).toHaveProperty('backgroundColor');
-    expect(s).toHaveProperty('color');
-    expect(s).toHaveProperty('borderColor');
-  });
-
-  it('uses provided hex when given', () => {
-    const s = studioColor('Any Name', '#ff0000');
-    expect(s.backgroundColor).toContain('hsl(');
-    expect(s.color).toContain('hsl(');
-    expect(s.borderColor).toContain('hsl(');
-  });
-
-  it('two studios with same name get same color when no hex override', () => {
-    expect(studioColor('Yogibar')).toEqual(studioColor('Yogibar'));
-  });
-
-  it('backgroundColor is lighter than borderColor (higher lightness)', () => {
+  it('derives HSL background, text, and border colors from a provided hex', () => {
     const s = studioColor('Test', '#059669');
-    // bg is hsl(h,s%,93%), border is hsl(h,s%,70%) — bg lightness number is higher
-    const bgL = parseInt(s.backgroundColor.match(/(\d+)%\)/)![1]);
-    const borderL = parseInt(s.borderColor.match(/(\d+)%\)/)![1]);
-    expect(bgL).toBeGreaterThan(borderL);
+    for (const value of [s.backgroundColor, s.color, s.borderColor])
+      expect(value).toContain('hsl(');
+    // Background lightness is higher than border lightness.
+    const lightness = (value: string) => parseInt(value.match(/(\d+)%\)/)![1]);
+    expect(lightness(s.backgroundColor)).toBeGreaterThan(lightness(s.borderColor));
+  });
+
+  it('gives the same name the same color when no hex override is set', () => {
+    expect(studioColor('Yogibar')).toEqual(studioColor('Yogibar'));
   });
 });
 
@@ -48,47 +33,22 @@ describe('effectiveHex', () => {
     expect(effectiveHex('Any Studio', '#ff0000')).toBe('#ff0000');
   });
 
-  it('returns hash-derived palette hex when stored is absent', () => {
-    const result = effectiveHex('Test Studio');
-    expect(PALETTE_HEX).toContain(result);
-  });
-
-  it('two studios with same name get same fallback color', () => {
+  it('falls back to a stable hash-derived palette color', () => {
+    expect(PALETTE_HEX).toContain(effectiveHex('Zen Yoga'));
+    expect(PALETTE_HEX).toContain(effectiveHex('Power House'));
     expect(effectiveHex('Yoga Place')).toBe(effectiveHex('Yoga Place'));
-  });
-
-  it('two studios with different names may get different fallback colors', () => {
-    // These two hash to different palette entries
-    const a = effectiveHex('Zen Yoga');
-    const b = effectiveHex('Power House');
-    // They may or may not collide, but both must be valid palette colors
-    expect(PALETTE_HEX).toContain(a);
-    expect(PALETTE_HEX).toContain(b);
   });
 });
 
 describe('nextUnusedColor', () => {
-  it('returns the first palette color when none are used', () => {
-    expect(nextUnusedColor([])).toBe(PALETTE_HEX[0]);
-  });
-
-  it('skips already-used colors', () => {
-    expect(nextUnusedColor([PALETTE_HEX[0]])).toBe(PALETTE_HEX[1]);
-    expect(nextUnusedColor([PALETTE_HEX[0], PALETTE_HEX[1]])).toBe(PALETTE_HEX[2]);
-  });
-
-  it('wraps around when all palette colors are used', () => {
-    expect(nextUnusedColor(PALETTE_HEX)).toBe(PALETTE_HEX[0]);
-  });
-
-  it('treats uppercase and lowercase hex as the same color', () => {
-    expect(nextUnusedColor([PALETTE_HEX[0].toUpperCase()])).toBe(PALETTE_HEX[1]);
-  });
-
-  it('ignores custom radial-picker hex when determining next palette slot', () => {
-    // Studio A: palette[0] (from swatch), Studio B: custom radial color not in palette
-    // Adding Studio C should skip palette[0] but not be confused by the custom hex
-    const usedHexes = [PALETTE_HEX[0], '#ab1234'];
-    expect(nextUnusedColor(usedHexes)).toBe(PALETTE_HEX[1]);
+  it.each([
+    ['no colors are used', [], 0],
+    ['one color is used', [PALETTE_HEX[0]], 1],
+    ['two colors are used', [PALETTE_HEX[0], PALETTE_HEX[1]], 2],
+    ['every color is used (wraps around)', [...PALETTE_HEX], 0],
+    ['a used color differs only in case', [PALETTE_HEX[0].toUpperCase()], 1],
+    ['a custom radial-picker hex is used', [PALETTE_HEX[0], '#ab1234'], 1],
+  ])('picks the right palette slot when %s', (_, used, index) => {
+    expect(nextUnusedColor(used)).toBe(PALETTE_HEX[index]);
   });
 });

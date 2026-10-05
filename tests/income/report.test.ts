@@ -1,95 +1,49 @@
 import { describe, it, expect } from 'vitest';
 import { buildIncomeReport, buildIncomeYears } from '../../src/lib/income/report.js';
-import { AppConfig, ParsedClass } from '../../src/lib/types.js';
+import { parsedClass } from '../helpers/calendar-fixtures.js';
+import { appConfig, studio } from '../helpers/config-fixtures.js';
 
-const config: AppConfig = {
-  teacher: {
-    name: 'Teacher',
-    address: '',
-    taxNumber: '',
-    bankDetails: { accountOwner: '', iban: '', bic: '' },
-  },
-  outputDir: '',
-  lastInvoice: '',
+const config = appConfig({
   studios: {
-    Alpha: {
+    Alpha: studio({
       fullName: 'Alpha',
-      address: '',
       rateTiers: [{ minStudents: 1, maxStudents: null, rate: 100 }],
       color: '#059669',
-    },
-    Beta: {
-      fullName: 'Beta',
-      address: '',
-      rateTiers: [{ minStudents: 1, maxStudents: null, rate: 50 }],
-      color: '#0284c7',
-    },
+    }),
+    Beta: studio({ fullName: 'Beta', color: '#0284c7' }),
   },
-};
+});
 
-const classes: ParsedClass[] = [
-  {
-    studioName: 'Alpha',
-    classType: 'Flow',
-    date: '2025-01-10',
-    startTime: '09:00',
-    endTime: '10:00',
-    studentCount: 5,
-  },
-  {
-    studioName: 'Alpha',
-    classType: 'Flow',
-    date: '2026-01-10',
-    startTime: '09:00',
-    endTime: '10:00',
-    studentCount: 5,
-  },
-  {
-    studioName: 'Beta',
-    classType: 'Yin',
-    date: '2026-01-11',
-    startTime: '09:00',
-    endTime: '10:00',
-    studentCount: 3,
-  },
-  {
-    studioName: 'Beta',
-    classType: 'Yin',
-    date: '2026-02-11',
-    startTime: '09:00',
-    endTime: '10:00',
-    studentCount: 3,
-  },
+const lesson = (studioName: string, date: string) => parsedClass({ studioName, date });
+const classes = [
+  lesson('Alpha', '2025-01-10'),
+  lesson('Alpha', '2026-01-10'),
+  lesson('Beta', '2026-01-11'),
+  lesson('Beta', '2026-02-11'),
 ];
 
 describe('buildIncomeReport', () => {
-  it('builds monthly stacked totals by studio', () => {
+  it('builds monthly stacked totals by studio with YoY only where a prior year exists', () => {
     const report = buildIncomeReport(classes, config, 2026);
 
-    expect(report.months[0].monthName).toBe('Jan');
-    expect(report.months[0].total).toBe(150);
-    expect(report.months[0].studios).toEqual([
-      { studioName: 'Alpha', total: 100, color: '#059669' },
-      { studioName: 'Beta', total: 50, color: '#0284c7' },
-    ]);
+    expect(report.months[0]).toMatchObject({
+      monthName: 'Jan',
+      total: 150,
+      studios: [
+        { studioName: 'Alpha', total: 100, color: '#059669' },
+        { studioName: 'Beta', total: 50, color: '#0284c7' },
+      ],
+      yoyPercent: 50,
+      yoyLabel: '+50%',
+    });
+    expect(report.months[1]).toMatchObject({ yoyPercent: null, yoyLabel: 'n/a' });
     expect(report.yearTotal).toBe(200);
-  });
-
-  it('computes current-year YoY only when previous-year total exists', () => {
-    const report = buildIncomeReport(classes, config, 2026);
-
-    expect(report.months[0].yoyPercent).toBe(50);
-    expect(report.months[0].yoyLabel).toBe('+50%');
-    expect(report.months[1].yoyPercent).toBeNull();
-    expect(report.months[1].yoyLabel).toBe('n/a');
   });
 
   it('does not compute YoY for previous-year view', () => {
     const report = buildIncomeReport(classes, config, 2025);
 
-    expect(report.months[0].total).toBe(100);
-    expect(report.months[0].yoyPercent).toBeNull();
-    expect(report.months[0].yoyLabel).toBe('n/a');
+    expect(report.months[0]).toMatchObject({ total: 100, yoyPercent: null, yoyLabel: 'n/a' });
   });
 });
 
@@ -98,30 +52,9 @@ describe('buildIncomeYears', () => {
     const years = buildIncomeYears(
       [
         ...classes,
-        {
-          studioName: 'Alpha',
-          classType: 'Future current year',
-          date: '2026-07-10',
-          startTime: '09:00',
-          endTime: '10:00',
-          studentCount: 5,
-        },
-        {
-          studioName: 'Alpha',
-          classType: 'Future next year',
-          date: '2027-01-10',
-          startTime: '09:00',
-          endTime: '10:00',
-          studentCount: 5,
-        },
-        {
-          studioName: 'Alpha',
-          classType: 'Old class',
-          date: '2024-05-10',
-          startTime: '09:00',
-          endTime: '10:00',
-          studentCount: 5,
-        },
+        lesson('Alpha', '2026-07-10'),
+        lesson('Alpha', '2027-01-10'),
+        lesson('Alpha', '2024-05-10'),
       ],
       '2026-06-01'
     );

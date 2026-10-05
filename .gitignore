@@ -3,8 +3,17 @@ dist/
 invoices/
 config.yaml
 *.tsbuildinfo
+*.jks
+src-tauri/gen/android/keystore.properties
 
 # Debug screenshots from browser tooling
 /*.png
 .playwright-mcp/
 .worktrees/
+.claude/worktrees/
+
+# Vite dist and WebDriver Cargo build cache for `bun run e2e`
+.cache/e2e/
+
+# Regenerated design brainstorming artifacts
+.superpowers/brainstorm/

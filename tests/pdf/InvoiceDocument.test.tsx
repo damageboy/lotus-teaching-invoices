@@ -1,31 +1,15 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { InvoiceDocument } from '../../src/lib/pdf/InvoiceDocument';
-import { AppConfig, Invoice } from '../../src/lib/types';
+import { Invoice } from '../../src/lib/types';
+import { appConfig, studio, teacher } from '../helpers/config-fixtures';
 
 (globalThis as typeof globalThis & { React: typeof React }).React = React;
 
-const config: AppConfig = {
-  teacher: {
-    name: 'Jane Teacher',
-    address: 'Teacher Street 1',
-    taxNumber: '12/345/67890',
-    bankDetails: {
-      accountOwner: 'Jane Teacher',
-      iban: 'DE02120300000000202051',
-      bic: 'BYLADEM1001',
-    },
-  },
-  outputDir: '/tmp/invoices',
-  lastInvoice: '',
-  studios: {
-    'Zen Yoga': {
-      fullName: 'Zen Yoga GmbH',
-      address: 'Studio Street 2',
-      rateTiers: [{ minStudents: 1, maxStudents: null, rate: 100 }],
-    },
-  },
-};
+const config = appConfig({
+  teacher: teacher({ name: 'Jane Teacher', address: 'Teacher Street 1' }),
+  studios: { 'Zen Yoga': studio({ fullName: 'Zen Yoga GmbH', address: 'Studio Street 2' }) },
+});
 
 const invoice: Invoice = {
   studioName: 'Zen Yoga',
@@ -52,7 +36,7 @@ function collectText(node: unknown): string[] {
   if (typeof node === 'string' || typeof node === 'number') return [String(node)];
   if (Array.isArray(node)) return node.flatMap(collectText);
   if (!React.isValidElement(node)) return [];
-  return collectText(node.props.children);
+  return collectText((node.props as { children?: unknown }).children);
 }
 
 describe('InvoiceDocument', () => {

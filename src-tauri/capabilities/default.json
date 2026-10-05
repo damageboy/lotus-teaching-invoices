@@ -14,17 +14,11 @@
         { "url": "https://www.googleapis.com/**" }
       ]
     },
-    "fs:default",
-    "fs:allow-app-write",
-    "fs:write-all",
-    "fs:allow-read-dir",
-    "fs:allow-mkdir",
-    "fs:create-app-specific-dirs",
-    { "identifier": "fs:scope", "allow": [{ "path": "$HOME/**" }, { "path": "/tmp/**" }] },
     "dialog:default",
-    "shell:allow-open",
+    "opener:default",
     "log:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "lotus-mobile:default"
   ]
 }

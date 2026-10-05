@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { findRate, computeStudioStats } from '../../src/lib/invoice/calculator.js';
-import { RateTier, ParsedClass } from '../../src/lib/types.js';
+import { RateTier } from '../../src/lib/types.js';
+import { parsedClass } from '../helpers/calendar-fixtures.js';
 
 const tiers: RateTier[] = [
   { minStudents: 1, maxStudents: 5, rate: 80 },
@@ -8,23 +9,21 @@ const tiers: RateTier[] = [
   { minStudents: 11, maxStudents: null, rate: 120 },
 ];
 
+const withStudents = (...counts: number[]) =>
+  counts.map((studentCount, day) =>
+    parsedClass({ studioName: 'Zen Yoga', date: `2026-01-${10 + day}`, studentCount })
+  );
+
 describe('findRate', () => {
-  it('returns rate for lowest tier', () => {
-    expect(findRate(tiers, 1)).toBe(80);
-    expect(findRate(tiers, 3)).toBe(80);
-    expect(findRate(tiers, 5)).toBe(80);
-  });
-
-  it('returns rate for middle tier', () => {
-    expect(findRate(tiers, 6)).toBe(100);
-    expect(findRate(tiers, 8)).toBe(100);
-    expect(findRate(tiers, 10)).toBe(100);
-  });
-
-  it('returns rate for unbounded tier', () => {
-    expect(findRate(tiers, 11)).toBe(120);
-    expect(findRate(tiers, 50)).toBe(120);
-    expect(findRate(tiers, 100)).toBe(120);
+  it.each([
+    [1, 80],
+    [5, 80],
+    [6, 100],
+    [10, 100],
+    [11, 120],
+    [100, 120],
+  ])('prices %i students at %i', (students, rate) => {
+    expect(findRate(tiers, students)).toBe(rate);
   });
 
   it('throws for 0 students (below all tiers)', () => {
@@ -32,90 +31,36 @@ describe('findRate', () => {
   });
 });
 
-const classFixtures: ParsedClass[] = [
-  {
-    studioName: 'Zen Yoga',
-    classType: 'Vinyasa',
-    date: '2026-01-03',
-    startTime: '09:00',
-    endTime: '10:15',
-    studentCount: 8,
-  }, // → 100
-  {
-    studioName: 'Zen Yoga',
-    classType: 'Yin',
-    date: '2026-01-05',
-    startTime: '18:00',
-    endTime: '19:15',
-    studentCount: 3,
-  }, // → 80
-  {
-    studioName: 'Zen Yoga',
-    classType: 'Vinyasa',
-    date: '2026-01-10',
-    startTime: '09:00',
-    endTime: '10:15',
-    studentCount: 12,
-  }, // → 120
-];
-
 describe('computeStudioStats', () => {
-  it('sums rates and counts classes', () => {
-    const stats = computeStudioStats(classFixtures, tiers);
-    expect(stats.totalAmount).toBe(300); // 100 + 80 + 120
-    expect(stats.classCount).toBe(3);
-  });
-
-  it('computes correct average', () => {
-    const stats = computeStudioStats(classFixtures, tiers);
-    expect(stats.avgPerClass).toBeCloseTo(100); // 300 / 3
+  it('sums rates, counts classes, and averages', () => {
+    expect(computeStudioStats(withStudents(8, 3, 12), tiers)).toMatchObject({
+      totalAmount: 300,
+      classCount: 3,
+      avgPerClass: 100,
+    });
   });
 
   it('skips zero-student classes', () => {
-    const withZero: ParsedClass[] = [
-      ...classFixtures,
-      {
-        studioName: 'Zen Yoga',
-        classType: 'Hatha',
-        date: '2026-01-12',
-        startTime: '09:00',
-        endTime: '10:15',
-        studentCount: 0,
-      },
-    ];
-    const stats = computeStudioStats(withZero, tiers);
-    expect(stats.totalAmount).toBe(300);
-    expect(stats.classCount).toBe(3);
+    expect(computeStudioStats(withStudents(8, 3, 12, 0), tiers)).toMatchObject({
+      totalAmount: 300,
+      classCount: 3,
+    });
   });
 
   it('skips classes with no matching rate tier', () => {
-    const stats = computeStudioStats(
-      [
-        ...classFixtures,
-        {
-          studioName: 'Zen Yoga',
-          classType: 'Prenatal',
-          date: '2026-01-12',
-          startTime: '09:00',
-          endTime: '10:15',
-          studentCount: 1,
-        },
-      ],
-      [
-        { minStudents: 2, maxStudents: 5, rate: 80 },
-        { minStudents: 6, maxStudents: 10, rate: 100 },
-        { minStudents: 11, maxStudents: null, rate: 120 },
-      ]
-    );
+    const tiersFromTwo = [{ ...tiers[0], minStudents: 2 }, ...tiers.slice(1)];
 
-    expect(stats.totalAmount).toBe(300);
-    expect(stats.classCount).toBe(3);
+    expect(computeStudioStats(withStudents(8, 3, 12, 1), tiersFromTwo)).toMatchObject({
+      totalAmount: 300,
+      classCount: 3,
+    });
   });
 
   it('returns zeros for empty input', () => {
-    const stats = computeStudioStats([], tiers);
-    expect(stats.totalAmount).toBe(0);
-    expect(stats.classCount).toBe(0);
-    expect(stats.avgPerClass).toBe(0);
+    expect(computeStudioStats([], tiers)).toMatchObject({
+      totalAmount: 0,
+      classCount: 0,
+      avgPerClass: 0,
+    });
   });
 });
