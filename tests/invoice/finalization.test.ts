@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest';
 import {
   parseLastInvoice,
   formatInvoiceNumber,
@@ -6,7 +7,8 @@ import {
   finalizedFilename,
   extractInvoiceNumberFromFilename,
   matchesFinalizedInvoice,
-} from '../../src/lib/invoice/finalization';
+  parseFinalizedInvoiceFilename,
+} from '../../src/lib/invoice/finalization.js';
 
 describe('parseLastInvoice', () => {
   it('parses a valid string', () => {
@@ -34,6 +36,15 @@ describe('studioSlug', () => {
   it('strips leading and trailing hyphens', () => {
     expect(studioSlug('--Test--')).toBe('test');
   });
+  it.each([
+    ['Yoga Studio GmbH', 'yoga-studio-gmbh'],
+    ['--Test--', 'test'],
+    ['Bikram Yoga', 'bikram-yoga'],
+    ['İ Yoga', 'i-yoga'],
+    ['Crème & Co.', 'cr-me-co'],
+  ])('matches the Rust cross-language fixture %j', (studio, expected) => {
+    expect(studioSlug(studio)).toBe(expected);
+  });
 });
 
 describe('previewFilename', () => {
@@ -47,6 +58,47 @@ describe('previewFilename', () => {
 describe('finalizedFilename', () => {
   it('encodes invoice number at the start', () => {
     expect(finalizedFilename('yogibar', '2026', '01', '8/2026')).toBe('8-2026-yogibar-2026-01.pdf');
+  });
+});
+
+describe('parseFinalizedInvoiceFilename', () => {
+  it('parses the complete finalized identity', () => {
+    expect(parseFinalizedInvoiceFilename('8-2026-studio-a-2026-08.pdf')).toEqual({
+      invoiceNumber: '8/2026',
+      sequence: 8,
+      invoiceYear: 2026,
+      studioSlug: 'studio-a',
+      monthKey: '2026-08',
+    });
+  });
+
+  it('preserves slugs containing multiple hyphens', () => {
+    expect(parseFinalizedInvoiceFilename('18-2027-yoga-studio-berlin-2026-12.pdf')).toEqual({
+      invoiceNumber: '18/2027',
+      sequence: 18,
+      invoiceYear: 2027,
+      studioSlug: 'yoga-studio-berlin',
+      monthKey: '2026-12',
+    });
+  });
+
+  it.each([
+    '8-2026-studio-a-2026-00.pdf',
+    '8-2026-studio-a-2026-13.pdf',
+    '8-2026-studio-a-2026-8.pdf',
+  ])('rejects an invalid month in %s', (filename) => {
+    expect(parseFinalizedInvoiceFilename(filename)).toBeNull();
+  });
+
+  it.each([
+    'studio-a-2026-08.pdf',
+    '8-26-studio-a-2026-08.pdf',
+    '8-2026--2026-08.pdf',
+    '8-2026-Studio-A-2026-08.pdf',
+    '8-2026-studio_a-2026-08.pdf',
+    '8-2026-studio-a-2026-08.pdf.bak',
+  ])('rejects the non-canonical filename %s', (filename) => {
+    expect(parseFinalizedInvoiceFilename(filename)).toBeNull();
   });
 });
 
@@ -80,4 +132,10 @@ describe('matchesFinalizedInvoice', () => {
       false
     );
   });
+  it.each(['8-26-yoga-2026-01.pdf', '8-2026-yoga-2026-1.pdf', '8-2026-yoga-2026-01.pdf.bak'])(
+    'rejects malformed finalized filename %s',
+    (filename) => {
+      expect(matchesFinalizedInvoice(filename, 'yoga', '2026', '01')).toBe(false);
+    }
+  );
 });

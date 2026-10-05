@@ -1,0 +1,8 @@
+# tests/hooks
+
+| File                                | Purpose                                                                                                                                                                                                                                   |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `configInvoiceComposition.test.tsx` | Composes real config/Drive hooks and store; checks counter advance, business conflict, editor drafts, calendar save, identity invalidation during hook/store refresh. See change: invoice-config-correctness, config-save-identity-guard. |
+| `useConfig.test.tsx`                | Tests `useConfig` drafts and Drive saves; checks original snapshot forwarding. See change: invoice-config-correctness.                                                                                                                    |
+| `useDriveFolderController.test.tsx` | Tests Drive folder staging, authorization, source invalidation and recovery; removes always-false cleanup assertion. See change: redundancy-cleanup.                                                                                      |
+| `useDriveInvoices.test.tsx`         | Tests Drive hook lifecycle/mutations; confirms config writes receive identity guard. See change: config-save-identity-guard.                                                                                                              |

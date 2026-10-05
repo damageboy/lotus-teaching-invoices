@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IncomeTab } from '../../src/components/IncomeTab/index.js';
 import { AppConfig, ParsedClass } from '../../src/lib/types.js';
+import { parsedClass } from '../helpers/calendar-fixtures.js';
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
@@ -34,35 +35,37 @@ const config: AppConfig = {
 };
 
 const classes: ParsedClass[] = [
-  {
+  parsedClass({
     studioName: 'Alpha',
     classType: 'Flow',
     date: `${previousYear}-01-10`,
     startTime: '09:00',
     endTime: '10:00',
     studentCount: 5,
-  },
-  {
+  }),
+  parsedClass({
     studioName: 'Alpha',
     classType: 'Flow',
     date: `${currentYear}-01-10`,
     startTime: '09:00',
     endTime: '10:00',
     studentCount: 5,
-  },
-  {
+  }),
+  parsedClass({
     studioName: 'Beta',
     classType: 'Yin',
     date: `${currentYear}-01-11`,
     startTime: '09:00',
     endTime: '10:00',
     studentCount: 3,
-  },
+  }),
 ];
 
 describe('IncomeTab', () => {
   it('renders monthly income chart labels, year selector, legend, and YoY badge', () => {
-    const html = renderToStaticMarkup(React.createElement(IncomeTab, { classes, config }));
+    const html = renderToStaticMarkup(
+      React.createElement(IncomeTab, { classes, config, layout: 'desktop' })
+    );
 
     expect(html).toContain('Monthly Income');
     expect(html).toContain(`<option value="${currentYear}" selected="">${currentYear}</option>`);
@@ -73,6 +76,7 @@ describe('IncomeTab', () => {
     expect(html).toContain('Beta');
     expect(html).toContain('€150.00');
     expect(html).toContain('+50%');
+    expect(html).toContain('min-w-[760px]');
   });
 
   it('uses years with historical data for the selector and excludes future recurring years', () => {
@@ -80,22 +84,22 @@ describe('IncomeTab', () => {
       React.createElement(IncomeTab, {
         classes: [
           ...classes,
-          {
+          parsedClass({
             studioName: 'Alpha',
             classType: 'Future recurring',
             date: `${currentYear + 1}-01-10`,
             startTime: '09:00',
             endTime: '10:00',
             studentCount: 5,
-          },
-          {
+          }),
+          parsedClass({
             studioName: 'Alpha',
             classType: 'Old class',
             date: `${currentYear - 3}-01-10`,
             startTime: '09:00',
             endTime: '10:00',
             studentCount: 5,
-          },
+          }),
         ],
         config,
       })

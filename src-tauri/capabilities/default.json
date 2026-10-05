@@ -20,11 +20,16 @@
     "fs:allow-read-dir",
     "fs:allow-mkdir",
     "fs:create-app-specific-dirs",
-    { "identifier": "fs:scope", "allow": [{ "path": "$HOME/**" }, { "path": "/tmp/**" }] },
+    {
+      "identifier": "fs:scope",
+      "allow": [{ "path": "$HOME/**" }, { "path": "/tmp/**" }, { "path": "$TEMP/**" }]
+    },
     "dialog:default",
+    "opener:default",
     "shell:allow-open",
     "log:default",
     "updater:default",
-    "process:default"
+    "process:default",
+    "lotus-mobile:default"
   ]
 }

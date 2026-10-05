@@ -1,0 +1,6 @@
+# src/lib/drive
+
+| File                        | Purpose                                                                                                                                                                                                                                                                      |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invoiceSourceSignature.ts` | Exports `invoiceSourceSignature`; preserves context and sorted source key/name/fingerprint authority; shares both Drive hook guards. See change: redundancy-cleanup.                                                                                                         |
+| `invoiceStore.ts`           | Exports `DriveInvoiceStore`, `DriveStoreError`; settings preserve authoritative counters; compare business revisions; allocation exceeds scan maximum; optional identity guard runs before config write. See change: invoice-config-correctness, config-save-identity-guard. |

@@ -3,8 +3,16 @@ dist/
 invoices/
 config.yaml
 *.tsbuildinfo
+*.jks
+src-tauri/gen/android/keystore.properties
 
 # Debug screenshots from browser tooling
 /*.png
 .playwright-mcp/
 .worktrees/
+
+# Persistent, separately built production and WebDriver Cargo artifacts
+.cache/e2e/
+
+# Regenerated design brainstorming artifacts
+.superpowers/brainstorm/

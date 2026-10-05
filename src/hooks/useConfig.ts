@@ -1,101 +1,159 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { readTextFile, writeTextFile, exists, BaseDirectory } from '@tauri-apps/plugin-fs';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { AppConfig } from '../lib/types';
-import { validateConfig } from '../lib/config/schema';
-import { DEFAULT_CONFIG } from '../lib/config/defaults';
-import { logInfo, logError } from '../lib/logger';
-import { invoke } from '@tauri-apps/api/core';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DriveConfigSnapshot } from '../lib/drive/configFile.js';
+import { DriveStoreError } from '../lib/drive/invoiceStore.js';
+import { DEFAULT_CONFIG } from '../lib/config/defaults.js';
+import { parseLegacyLocalConfigYaml, validateConfig } from '../lib/config/schema.js';
+import type { AppConfig } from '../lib/types.js';
 
-const CONFIG_FILE = 'config.yaml';
-const BASE_DIR = BaseDirectory.AppData;
+export interface UseConfigOptions {
+  remote: DriveConfigSnapshot | null;
+  unconfigured: boolean;
+  legacyLocalYaml?: string;
+  saveRemote(next: AppConfig, base: DriveConfigSnapshot | null): Promise<DriveConfigSnapshot>;
+}
 
-export function useConfig() {
-  const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
+function legacyDraft(raw: string | undefined): { config: AppConfig; error: string | null } {
+  if (raw === undefined) return { config: DEFAULT_CONFIG, error: null };
+  try {
+    const legacy = parseLegacyLocalConfigYaml(raw);
+    if (legacy.lastInvoice === undefined) return { config: legacy.config, error: null };
+    const [sequence, year] = legacy.lastInvoice.split('/');
+    return {
+      config: {
+        ...legacy.config,
+        invoiceSequenceByYear: { [year]: Number(sequence) },
+      },
+      error: null,
+    };
+  } catch (cause) {
+    return {
+      config: DEFAULT_CONFIG,
+      error: cause instanceof Error ? cause.message : String(cause),
+    };
+  }
+}
+
+export function useConfig(options: UseConfigOptions) {
+  const fallback = legacyDraft(options.legacyLocalYaml);
+  const initial = options.remote?.config ?? fallback.config;
+  const [config, setConfig] = useState<AppConfig>(initial);
   const [isDirty, setIsDirty] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setIsLoading(true);
-    setError(null);
-    try {
-      const configPath = await invoke<string | null>('get_config_path');
-      const fileExists = configPath
-        ? await exists(configPath)
-        : await exists(CONFIG_FILE, { baseDir: BASE_DIR });
-      if (!fileExists) {
-        logInfo('Config file not found — using defaults');
-        setConfig(DEFAULT_CONFIG);
-      } else {
-        const raw = configPath
-          ? await readTextFile(configPath)
-          : await readTextFile(CONFIG_FILE, { baseDir: BASE_DIR });
-        const parsed = parseYaml(raw);
-        setConfig(validateConfig(parsed));
-        logInfo('Config loaded from disk');
-      }
-    } catch (e) {
-      logError(`Config load failed: ${e}`);
-      setError(String(e));
-    } finally {
-      setIsLoading(false);
-      setIsDirty(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
+  const [loadError, setLoadError] = useState<string | null>(
+    options.remote === null && options.unconfigured ? fallback.error : null
+  );
+  const [saveError, setSaveError] = useState<string | null>(null);
   const configRef = useRef(config);
-  useEffect(() => {
-    configRef.current = config;
-  }, [config]);
+  const dirtyRef = useRef(false);
+  const draftBaseRef = useRef(options.remote);
+  const remoteFileRef = useRef(options.remote?.file.id ?? null);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
-  const updateConfig = useCallback((next: AppConfig) => {
+  const publish = useCallback((next: AppConfig, dirty: boolean): void => {
+    configRef.current = next;
+    dirtyRef.current = dirty;
     setConfig(next);
-    setIsDirty(true);
+    setIsDirty(dirty);
   }, []);
 
-  const save = useCallback(async (next?: AppConfig) => {
-    const raw = next ?? configRef.current;
-    setError(null);
-
-    // Sanitize: JSON round-trip strips Symbol values/keys that yaml can't serialize.
-    // Also log any symbols found so we can diagnose the root cause.
-    const symbols: string[] = [];
-    function scanSymbols(obj: unknown, path: string) {
-      if (obj === null || typeof obj !== 'object') {
-        if (typeof obj === 'symbol') symbols.push(`${path} = Symbol`);
-        return;
-      }
-      for (const k of Object.getOwnPropertySymbols(obj))
-        symbols.push(`${path}[${String(k)}] (key)`);
-      for (const [k, v] of Object.entries(obj as Record<string, unknown>))
-        scanSymbols(v, `${path}.${k}`);
+  useEffect(() => {
+    const fileId = options.remote?.file.id ?? null;
+    const firstRemote = remoteFileRef.current === null && fileId !== null;
+    remoteFileRef.current = fileId;
+    if (options.remote !== null && (!dirtyRef.current || firstRemote)) {
+      draftBaseRef.current = options.remote;
+      publish(options.remote.config, false);
+      setLoadError(null);
+    } else if (options.unconfigured && fileId === null && !dirtyRef.current) {
+      const local = legacyDraft(options.legacyLocalYaml);
+      publish(local.config, false);
+      setLoadError(local.error);
     }
-    scanSymbols(raw, 'config');
-    if (symbols.length > 0)
-      logError(`Symbol values found in config before save: ${symbols.join('; ')}`);
+  }, [options.legacyLocalYaml, options.remote, options.unconfigured, publish]);
 
-    logInfo(`Saving config to ${CONFIG_FILE}`);
-    try {
-      const toSave = validateConfig(raw);
-      const configPath = await invoke<string | null>('get_config_path');
-      if (configPath) {
-        await writeTextFile(configPath, stringifyYaml(toSave));
-      } else {
-        await writeTextFile(CONFIG_FILE, stringifyYaml(toSave), { baseDir: BASE_DIR });
-      }
-      setConfig(toSave);
-      setIsDirty(false);
-      logInfo('Config saved successfully');
-    } catch (e) {
-      logError(`Config save failed: ${e}`);
-      setError(String(e));
-    }
+  const updateConfig = useCallback(
+    (next: AppConfig): void => {
+      setSaveError(null);
+      publish(next, true);
+    },
+    [publish]
+  );
+
+  const enqueue = useCallback((operation: () => Promise<void>): Promise<void> => {
+    const result = writeQueueRef.current.then(operation, operation);
+    writeQueueRef.current = result.catch(() => undefined);
+    return result;
   }, []);
 
-  return { config, isDirty, isLoading, error, updateConfig, save, reload: load };
+  const persist = useCallback(
+    (throwOnFailure: boolean): Promise<void> =>
+      enqueue(async () => {
+        setSaveError(null);
+        try {
+          const next = validateConfig(configRef.current);
+          if (options.unconfigured) {
+            publish(next, true);
+            return;
+          }
+          const saved = await options.saveRemote(next, draftBaseRef.current);
+          draftBaseRef.current = saved;
+          publish(saved.config, false);
+        } catch (cause) {
+          const error = cause instanceof Error ? cause : new Error(String(cause));
+          setSaveError(error.message);
+          if (cause instanceof DriveStoreError && cause.code === 'conflict') {
+            const fresh = cause.snapshot?.config ?? options.remote;
+            if (fresh !== null) {
+              draftBaseRef.current = fresh;
+              publish(fresh.config, false);
+            }
+          }
+          if (throwOnFailure) throw cause;
+        }
+      }),
+    [enqueue, options, publish]
+  );
+
+  const save = useCallback(() => persist(false), [persist]);
+  const saveOrThrow = useCallback(() => persist(true), [persist]);
+
+  const saveUpdateOrThrow = useCallback(
+    (update: (current: AppConfig) => AppConfig | null): Promise<void> =>
+      enqueue(async () => {
+        const requested = update(configRef.current);
+        if (requested === null) return;
+        setSaveError(null);
+        try {
+          const next = validateConfig(requested);
+          publish(next, true);
+          if (options.unconfigured) return;
+          const saved = await options.saveRemote(next, draftBaseRef.current);
+          draftBaseRef.current = saved;
+          publish(saved.config, false);
+        } catch (cause) {
+          const error = cause instanceof Error ? cause : new Error(String(cause));
+          setSaveError(error.message);
+          if (cause instanceof DriveStoreError && cause.code === 'conflict') {
+            const fresh = cause.snapshot?.config ?? options.remote;
+            if (fresh !== null) {
+              draftBaseRef.current = fresh;
+              publish(fresh.config, false);
+            }
+          }
+          throw cause;
+        }
+      }),
+    [enqueue, options, publish]
+  );
+
+  return {
+    config,
+    isDirty,
+    isLoading: options.remote === null && !options.unconfigured,
+    loadError,
+    saveError,
+    updateConfig,
+    save,
+    saveOrThrow,
+    saveUpdateOrThrow,
+  };
 }

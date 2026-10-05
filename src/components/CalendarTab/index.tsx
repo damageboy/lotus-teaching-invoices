@@ -1,31 +1,60 @@
-import { useMemo, useState } from 'react';
-import { ParsedClass, StudioConfig } from '../../lib/types';
+import { useEffect, useMemo, useState } from 'react';
+import type { ParsedClass, StudioConfig } from '../../lib/types';
 import { CalendarGrid } from './CalendarGrid';
 import { studioColor } from '../../lib/studioColors';
-import { computeStudioStats, StudioMonthStats } from '../../lib/invoice/calculator';
+import { computeStudioStats, type StudioMonthStats } from '../../lib/invoice/calculator';
+import { EventDetailsCard } from './EventDetailsCard';
+import { MobileCalendar } from './MobileCalendar';
+import type {
+  OccurrenceValueEditOperation,
+  OccurrenceValueEditPreflight,
+  SeriesStudioEditPreflight,
+} from '../../lib/calendar/calendar-update';
+import type { AppLayout } from '../../hooks/useCompactLayout';
+import { MONTH_NAMES } from './mobile-calendar';
+import { useMobileCalendarNavigation } from './useMobileCalendarNavigation';
 
 interface Props {
+  layout?: AppLayout;
+  mobileActivation?: number;
   classes: ParsedClass[];
   studios?: Record<string, StudioConfig>;
   onAddStudio?: (name: string) => void;
+  canEdit?: boolean;
+  onReassignStudio?: (lesson: ParsedClass, studioName: string) => Promise<void>;
+  onPrepareValueEdit?: (
+    lesson: ParsedClass,
+    operation: OccurrenceValueEditOperation
+  ) => Promise<OccurrenceValueEditPreflight>;
+  onSaveValueEdit?: (
+    preflight: OccurrenceValueEditPreflight,
+    confirmUnsupportedReplacement: boolean
+  ) => Promise<void>;
+  onPrepareSeriesStudioEdit?: (
+    lesson: ParsedClass,
+    studioName: string
+  ) => Promise<SeriesStudioEditPreflight>;
+  onSaveSeriesStudioEdit?: (preflight: SeriesStudioEditPreflight) => Promise<boolean>;
 }
 
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
+interface SelectedLesson {
+  lesson: ParsedClass;
+  anchor: HTMLButtonElement;
+}
 
-export function CalendarTab({ classes, studios = {}, onAddStudio }: Props) {
+export function CalendarTab({
+  layout = 'desktop',
+  mobileActivation = 0,
+  classes,
+  studios = {},
+  onAddStudio,
+  canEdit = false,
+  onReassignStudio,
+  onPrepareValueEdit,
+  onSaveValueEdit,
+  onPrepareSeriesStudioEdit,
+  onSaveSeriesStudioEdit,
+}: Props) {
   const now = new Date();
   const defaultInPrevMonth = now.getDate() <= 15;
   const defaultMonth = defaultInPrevMonth
@@ -37,11 +66,33 @@ export function CalendarTab({ classes, studios = {}, onAddStudio }: Props) {
     defaultInPrevMonth && now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
   const [year, setYear] = useState(defaultYear);
   const [month, setMonth] = useState(defaultMonth);
+  const [desktopSelected, setDesktopSelected] = useState<SelectedLesson | null>(null);
+
+  useEffect(() => {
+    if (layout === 'mobile') setDesktopSelected(null);
+  }, [layout]);
 
   const monthClasses = classes.filter((cls) => {
     const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
     return cls.date.startsWith(prefix);
   });
+  const mobileNavigation = useMobileCalendarNavigation({
+    enabled: layout === 'mobile',
+    activationKey: mobileActivation,
+    year,
+    month,
+    classes: monthClasses,
+  });
+
+  function closeDesktopDetails() {
+    const anchor = desktopSelected?.anchor;
+    setDesktopSelected(null);
+    queueMicrotask(() => anchor?.focus());
+  }
+
+  function openDesktopDetails(lesson: ParsedClass, anchor: HTMLButtonElement) {
+    setDesktopSelected({ lesson, anchor });
+  }
 
   // Per-studio stats for the displayed month (configured studios only)
   const studioStats = Object.entries(studios)
@@ -93,6 +144,47 @@ export function CalendarTab({ classes, studios = {}, onAddStudio }: Props) {
       setMonth(0);
       setYear((y) => y + 1);
     } else setMonth((m) => m + 1);
+  }
+
+  if (layout === 'mobile') {
+    return (
+      <>
+        <div inert={mobileNavigation.level === 'details' ? true : undefined}>
+          <MobileCalendar
+            mode={mobileNavigation.level === 'month' ? 'month' : 'agenda'}
+            year={year}
+            month={month}
+            classes={monthClasses}
+            studios={studios}
+            colorMap={colorMap}
+            studioStats={studioStats}
+            selectedDate={mobileNavigation.selectedDate}
+            agendaFocusRequest={mobileNavigation.agendaFocusRequest}
+            monthFocusRequest={mobileNavigation.monthFocusRequest}
+            onPreviousMonth={() => mobileNavigation.changeMonth(prevMonth)}
+            onNextMonth={() => mobileNavigation.changeMonth(nextMonth)}
+            onOpenAgenda={mobileNavigation.openAgenda}
+            onSelectAgendaDate={mobileNavigation.selectAgendaDate}
+            onSelectLesson={mobileNavigation.openDetails}
+          />
+        </div>
+        {mobileNavigation.selectedLesson && mobileNavigation.selectedLessonAnchor && (
+          <EventDetailsCard
+            lesson={mobileNavigation.selectedLesson}
+            anchor={mobileNavigation.selectedLessonAnchor}
+            presentation="sheet"
+            studios={studios}
+            canEdit={canEdit}
+            onClose={mobileNavigation.closeDetails}
+            onReassignStudio={onReassignStudio}
+            onPrepareValueEdit={onPrepareValueEdit}
+            onSaveValueEdit={onSaveValueEdit}
+            onPrepareSeriesStudioEdit={onPrepareSeriesStudioEdit}
+            onSaveSeriesStudioEdit={onSaveSeriesStudioEdit}
+          />
+        )}
+      </>
+    );
   }
 
   return (
@@ -173,7 +265,29 @@ export function CalendarTab({ classes, studios = {}, onAddStudio }: Props) {
         </div>
       )}
 
-      <CalendarGrid year={year} month={month} classes={monthClasses} colorMap={colorMap} />
+      <CalendarGrid
+        year={year}
+        month={month}
+        classes={monthClasses}
+        studios={studios}
+        colorMap={colorMap}
+        onSelectLesson={openDesktopDetails}
+      />
+
+      {desktopSelected && (
+        <EventDetailsCard
+          lesson={desktopSelected.lesson}
+          anchor={desktopSelected.anchor}
+          studios={studios}
+          canEdit={canEdit}
+          onClose={closeDesktopDetails}
+          onReassignStudio={onReassignStudio}
+          onPrepareValueEdit={onPrepareValueEdit}
+          onSaveValueEdit={onSaveValueEdit}
+          onPrepareSeriesStudioEdit={onPrepareSeriesStudioEdit}
+          onSaveSeriesStudioEdit={onSaveSeriesStudioEdit}
+        />
+      )}
 
       {studioStats.length > 0 && (
         <>
