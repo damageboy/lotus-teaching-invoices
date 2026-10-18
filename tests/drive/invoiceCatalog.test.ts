@@ -155,6 +155,49 @@ function writes(api: MemoryDriveApi): string[] {
 }
 
 describe('Drive invoice catalog', () => {
+  it.each([false, true])(
+    'keeps imported PDFs historical with current sources present: %s',
+    async (hasSource) => {
+      const original = manualPdf({
+        properties: {
+          lotusSchema: 'historical-1',
+          lotusStudioSlug: 'studio-a',
+          lotusMonth: '2026-08',
+          lotusInvoiceNumber: '8/2026',
+          lotusPdfSha256: PDF_SHA,
+          lotusOperationId: 'import-1',
+        },
+      });
+      const { api, scan: result } = await scan([original], hasSource ? [currentSource()] : []);
+      expect(result.entries[0]).toMatchObject({
+        state: 'historical',
+        invoiceNumber: '8/2026',
+        sourceSha256: null,
+        pdfSha256: PDF_SHA,
+      });
+      expect(result.blockingConflicts).toEqual([]);
+      expect(result.warnings).toEqual([]);
+      expect(api.file('pdf-1')).toEqual(original);
+    }
+  );
+
+  it('rejects historical metadata whose checksum does not describe the PDF', async () => {
+    const { scan: result } = await scan([
+      manualPdf({
+        properties: {
+          lotusSchema: 'historical-1',
+          lotusStudioSlug: 'studio-a',
+          lotusMonth: '2026-08',
+          lotusInvoiceNumber: '8/2026',
+          lotusPdfSha256: '0'.repeat(64),
+          lotusOperationId: 'import-1',
+        },
+      }),
+    ]);
+    expect(result.entries[0].state).toBe('corrupt');
+    expect(result.blockingConflicts).toHaveLength(1);
+  });
+
   it('blocks a reused invoice number across different months', async () => {
     const { scan: result } = await scan([
       managedPdf('august'),

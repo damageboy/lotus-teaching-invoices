@@ -31,6 +31,8 @@ import {
   DriveError,
   type DriveFileRecord,
   type InvoiceKey,
+  type HistoricalPdfProperties,
+  type LotusPdfMetadata,
   type LotusPdfProperties,
 } from './types.js';
 
@@ -105,7 +107,7 @@ interface ExactPdfExpectation {
   filename: string;
   parentId: string;
   driveId: string | null;
-  properties: LotusPdfProperties;
+  properties: LotusPdfMetadata;
   bytes: Uint8Array;
 }
 
@@ -547,10 +549,102 @@ export class DriveInvoiceStore {
     }
   }
 
+  /** Import only metadata; original bytes, identity and invoice counters remain unchanged. */
+  async importHistorical(
+    expectedEntry: DriveInvoiceEntry,
+    assertCurrent: () => void = () => {}
+  ): Promise<DriveMutationResult> {
+    try {
+      if (
+        expectedEntry.state !== 'unmanaged' ||
+        expectedEntry.key === null ||
+        expectedEntry.invoiceNumber === null
+      ) {
+        throw invalidState('Only one unimported invoice can be imported');
+      }
+      const current = await this.refreshInternal(this.currentSources);
+      this.requireScanCanMutate(current.scan, expectedEntry.key);
+      const selected = current.scan.entries.find((item) => item.file.id === expectedEntry.file.id);
+      if (
+        selected?.state !== 'unmanaged' ||
+        !keyEquals(selected.key, expectedEntry.key) ||
+        selected.invoiceNumber !== expectedEntry.invoiceNumber ||
+        !listedFileEqual(expectedEntry.file, selected.file)
+      ) {
+        throw new DriveStoreError('conflict', 'Selected Drive invoice changed', false);
+      }
+      const exact = await this.api.getFile({ fileId: selected.file.id, supportsAllDrives: true });
+      if (!listedFileEqual(selected.file, exact) || !isNonEmptyString(exact.etag)) {
+        throw new DriveStoreError('conflict', 'Selected Drive invoice changed', false);
+      }
+      if (!exact.capabilities.canEdit) {
+        throw new DriveStoreError(
+          'permission',
+          'Edit access is required to import this PDF',
+          false
+        );
+      }
+      const bytes = await this.downloadExactPdf(exact);
+      const properties: HistoricalPdfProperties = {
+        ...exact.properties,
+        lotusSchema: 'historical-1',
+        lotusStudioSlug: expectedEntry.key.studioSlug,
+        lotusMonth: expectedEntry.key.monthKey,
+        lotusInvoiceNumber: expectedEntry.invoiceNumber,
+        lotusPdfSha256: await sha256Hex(bytes),
+        lotusOperationId: this.requireGeneratedValue(this.createOperationId(), 'operation'),
+      };
+      const expectation: ExactPdfExpectation = {
+        fileId: exact.id,
+        filename: exact.name,
+        parentId: current.stagedRoot.finalFolder.id,
+        driveId: current.stagedRoot.root.driveId,
+        properties,
+        bytes,
+      };
+      assertCurrent();
+      let updated: DriveFileRecord;
+      try {
+        updated = await this.api.patchMetadata({
+          fileId: exact.id,
+          properties: { ...properties },
+          ifMatch: exact.etag,
+          supportsAllDrives: true,
+        });
+      } catch (error) {
+        if (
+          !(isAmbiguousPdfUpdateFailure(error) || isAmbiguousMoveFailure(error)) ||
+          !(await this.verifyAmbiguousPdfUpdate(expectation))
+        )
+          throw error;
+        updated = await this.api.getFile({ fileId: exact.id, supportsAllDrives: true });
+      }
+      requirePdfRecord(updated, expectation);
+      if (!bytesEqual(await this.downloadAndVerifyExact(updated), bytes)) {
+        throw new DriveStoreError('corrupt', 'Imported PDF bytes changed', false);
+      }
+      const snapshot = await this.rescan(current.config, current.stagedRoot, this.currentSources);
+      const imported = snapshot.scan.entries.find((item) => item.file.id === exact.id);
+      if (imported?.state !== 'historical') {
+        throw new DriveStoreError(
+          'conflict',
+          'Imported PDF changed; refresh before retrying',
+          false
+        );
+      }
+      return { entry: imported, snapshot };
+    } catch (error) {
+      throw mapLowerError(error);
+    }
+  }
+
   /** One metadata read plus one download; the scan that produced `entry` already classified it. */
   async downloadVerified(entry: DriveInvoiceEntry): Promise<Uint8Array> {
     try {
-      if ((entry.state !== 'fresh' && entry.state !== 'stale') || entry.key === null) {
+      if (
+        (entry.state !== 'fresh' && entry.state !== 'stale' && entry.state !== 'historical') ||
+        entry.key === null
+      ) {
         throw invalidState('Only one verified Drive invoice can be downloaded');
       }
       const exact = await this.api.getFile({ fileId: entry.file.id, supportsAllDrives: true });
@@ -820,6 +914,18 @@ export class DriveInvoiceStore {
 
   private async downloadAndVerifyExact(exact: DriveFileRecord): Promise<Uint8Array> {
     const properties = requireLotusProperties(exact);
+    const bytes = await this.downloadExactPdf(exact);
+    if ((await sha256Hex(bytes)) !== properties.lotusPdfSha256) {
+      throw new DriveStoreError(
+        'corrupt',
+        'Downloaded Drive invoice checksum does not match',
+        false
+      );
+    }
+    return bytes;
+  }
+
+  private async downloadExactPdf(exact: DriveFileRecord): Promise<Uint8Array> {
     if (
       exact.mimeType !== PDF_MIME_TYPE ||
       exact.trashed ||
@@ -837,10 +943,7 @@ export class DriveInvoiceStore {
       throw new DriveStoreError('conflict', 'Drive invoice changed during download', false);
     }
     const actual = await sha256Hex(downloaded.bytes);
-    if (
-      actual !== properties.lotusPdfSha256 ||
-      (exact.sha256Checksum !== null && exact.sha256Checksum !== actual)
-    ) {
+    if (exact.sha256Checksum !== null && exact.sha256Checksum !== actual) {
       throw new DriveStoreError(
         'corrupt',
         'Downloaded Drive invoice checksum does not match',

@@ -95,11 +95,25 @@ Managed PDFs have MIME type `application/pdf` and these standard Drive
 | `lotusPdfSha256`     | Uploaded PDF bytes hash           |
 | `lotusOperationId`   | Upload operation identity         |
 
+Explicit historical imports use `lotusSchema=historical-1` plus `lotusStudioSlug`,
+`lotusMonth`, `lotusInvoiceNumber`, `lotusPdfSha256`, and `lotusOperationId`.
+They must omit `lotusCalendarHash` and `lotusSourceSha256`: integrity of the original
+PDF is verified, but its agreement with current Calendar/settings is unknown.
+They remain `historical` after scans, even when current invoice sources exist.
+
 The catalog checks identity, metadata, hashes, duplicates, and filename conflicts.
 Scans are read-only: PDFs without Lotus metadata (e.g. manually copied) are
 listed as `unmanaged` and never modified or adopted.
 Configuration uses ordinary storage and `properties`, never `appDataFolder` or
 client-private `appProperties`.
+
+The explicit Import action refreshes the catalog, validates the selected unmanaged
+file, downloads its bytes, and conditionally patches only its properties using
+`If-Match`. It preserves unrelated properties, filename, file ID, parents, bytes,
+and config counters. Account/config selection is checked before the write; the
+result is verified before publication. Historical PDFs can be opened/emailed with
+checksum validation without old Calendar inputs; they cannot be re-finalized.
+Their numbers still reserve allocation space and participate in duplicate checks.
 
 ## Writes and concurrency
 

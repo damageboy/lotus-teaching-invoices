@@ -1,4 +1,9 @@
-import { DriveError, type DriveFileRecord, type LotusPdfProperties } from './types.js';
+import {
+  DriveError,
+  type DriveFileRecord,
+  type LotusPdfMetadata,
+  type LotusPdfProperties,
+} from './types.js';
 
 export const PDF_MIME_TYPE = 'application/pdf';
 export const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
@@ -99,17 +104,26 @@ export function hasLotusMarker(properties: Readonly<Record<string, string>>): bo
   return LOTUS_PROPERTY_KEYS.some((key) => Object.hasOwn(properties, key));
 }
 
-/** Validate the eight Lotus PDF properties; throws a corrupt DriveError. */
-export function requireLotusProperties(file: DriveFileRecord): LotusPdfProperties {
+/** Validate generated or explicitly imported PDF metadata; throws a corrupt DriveError. */
+export function requireLotusProperties(file: DriveFileRecord): LotusPdfMetadata {
   const properties = file.properties;
-  if (!LOTUS_PROPERTY_KEYS.every((key) => typeof properties[key] === 'string')) {
+  const historical = properties.lotusSchema === 'historical-1';
+  const requiredKeys = historical
+    ? LOTUS_PROPERTY_KEYS.filter(
+        (key) => key !== 'lotusCalendarHash' && key !== 'lotusSourceSha256'
+      )
+    : LOTUS_PROPERTY_KEYS;
+  if (!requiredKeys.every((key) => typeof properties[key] === 'string')) {
     throw corrupt('Managed invoice is missing one or more Lotus properties', file.id);
   }
-  const values = properties as unknown as LotusPdfProperties;
-  if (values.lotusSchema !== '1') {
+  const values = properties as unknown as LotusPdfMetadata;
+  if (values.lotusSchema !== '1' && values.lotusSchema !== 'historical-1') {
     throw corrupt('Managed invoice has an unsupported Lotus schema', file.id);
   }
-  if (!HASH_PATTERN.test(values.lotusCalendarHash)) {
+  if (historical && ('lotusCalendarHash' in properties || 'lotusSourceSha256' in properties)) {
+    throw corrupt('Historical invoice must not claim source fingerprints', file.id);
+  }
+  if (values.lotusSchema === '1' && !HASH_PATTERN.test(values.lotusCalendarHash)) {
     throw corrupt('Managed invoice has an invalid Calendar hash', file.id);
   }
   if (!SLUG_PATTERN.test(values.lotusStudioSlug)) {
@@ -121,7 +135,7 @@ export function requireLotusProperties(file: DriveFileRecord): LotusPdfPropertie
   if (!isNonEmptyString(values.lotusInvoiceNumber)) {
     throw corrupt('Managed invoice has an invalid invoice number', file.id);
   }
-  if (!HASH_PATTERN.test(values.lotusSourceSha256)) {
+  if (values.lotusSchema === '1' && !HASH_PATTERN.test(values.lotusSourceSha256)) {
     throw corrupt('Managed invoice has an invalid source hash', file.id);
   }
   if (!HASH_PATTERN.test(values.lotusPdfSha256)) {

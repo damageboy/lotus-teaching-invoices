@@ -33,6 +33,18 @@ export interface LotusPdfProperties {
   lotusOperationId: string;
 }
 
+/** An imported original has byte integrity, but no claimed Calendar/source fingerprint. */
+export interface HistoricalPdfProperties {
+  lotusSchema: 'historical-1';
+  lotusStudioSlug: string;
+  lotusMonth: string;
+  lotusInvoiceNumber: string;
+  lotusPdfSha256: string;
+  lotusOperationId: string;
+}
+
+export type LotusPdfMetadata = LotusPdfProperties | HistoricalPdfProperties;
+
 export interface InvoiceKey {
   studioSlug: string;
   monthKey: string;

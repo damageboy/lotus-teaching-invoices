@@ -153,6 +153,121 @@ function makeStore(
 }
 
 describe('DriveInvoiceStore cloud configuration', () => {
+  async function legacyImportSetup() {
+    const original = { ...(await managedPdf()), properties: { unrelated: 'preserved' } };
+    const api = new MemoryDriveApi(configuredDrive(original));
+    api.replaceFile(configFile(config(61)));
+    const render = vi.fn(async () => PDF_BYTES);
+    const store = makeStore(api, render);
+    const snapshot = await store.adoptRecoveryCandidate(CONFIG_ID, []);
+    return { api, store, render, original, selected: snapshot.scan.entries[0] };
+  }
+
+  it('imports original PDF bytes without Calendar sources or allocating an invoice number', async () => {
+    const { api, store, render, original, selected } = await legacyImportSetup();
+    const beforeConfig = api.file(CONFIG_ID);
+    const result = await store.importHistorical(selected);
+    const imported = api.file(original.id);
+    expect(result.entry.state).toBe('historical');
+    expect(imported).toMatchObject({
+      id: original.id,
+      name: original.name,
+      parents: original.parents,
+      bytes: original.bytes,
+    });
+    expect(imported.properties).toMatchObject({
+      unrelated: 'preserved',
+      lotusInvoiceNumber: '8/2026',
+    });
+    expect(imported.properties.lotusSourceSha256).toBeUndefined();
+    expect(imported.properties.lotusCalendarHash).toBeUndefined();
+    expect(api.file(CONFIG_ID)).toEqual(beforeConfig);
+    expect(render).not.toHaveBeenCalled();
+    expect(api.mutations().filter((action) => !action.includes(':get:'))).toEqual([
+      'pdf:patch:existing-pdf',
+    ]);
+    expect(await store.downloadVerified(result.entry)).toEqual(PDF_BYTES);
+    await expect(store.refinalize(finalizationInput(), result.entry)).rejects.toMatchObject({
+      code: 'invalidState',
+    });
+    const next = await store.finalize({ ...finalizationInput('2026-09'), config: config(61) });
+    expect(next.entry.invoiceNumber).toBe('62/2026');
+  });
+
+  it('rejects an import when a duplicate appears after the selection', async () => {
+    const { api, store, original, selected } = await legacyImportSetup();
+    api.addFile({ ...original, id: 'duplicate' });
+    // Reused numbers are a global sequence-ambiguity conflict, classified as corrupt.
+    await expect(store.importHistorical(selected)).rejects.toMatchObject({ code: 'corrupt' });
+    expect(api.file(original.id)).toEqual(original);
+    expect(storedSequence(api)).toEqual({ '2026': 61 });
+  });
+
+  it('does not attach historical metadata when the PDF changes before the conditional patch', async () => {
+    const { api, store, original, selected } = await legacyImportSetup();
+    const patch = api.patchMetadata.bind(api);
+    vi.spyOn(api, 'patchMetadata').mockImplementationOnce(async (request) => {
+      api.replaceFile({
+        ...original,
+        version: '2',
+        etag: '"changed"',
+        bytes: UPDATED_PDF_BYTES,
+        size: String(UPDATED_PDF_BYTES.length),
+      });
+      return patch(request);
+    });
+    await expect(store.importHistorical(selected)).rejects.toMatchObject({ code: 'conflict' });
+    expect(api.file(original.id).properties).toEqual(original.properties);
+    expect(api.file(original.id).bytes).toEqual(UPDATED_PDF_BYTES);
+  });
+
+  it.each(['canEdit', 'canDownload'] as const)(
+    'does not import without %s permission',
+    async (capability) => {
+      const { api, store, original } = await legacyImportSetup();
+      api.replaceFile({
+        ...original,
+        capabilities: { ...original.capabilities, [capability]: false },
+      });
+      const refreshed = await store.refresh([]);
+      await expect(store.importHistorical(refreshed.scan.entries[0])).rejects.toMatchObject({
+        code: 'permission',
+      });
+      expect(api.file(original.id).properties).toEqual(original.properties);
+    }
+  );
+
+  it('rejects a caller invoice identity that disagrees with the selected file before writing', async () => {
+    const { api, store, original, selected } = await legacyImportSetup();
+    await expect(
+      store.importHistorical({ ...selected, invoiceNumber: '9/2026' })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(api.file(original.id)).toEqual(original);
+  });
+
+  it('does not write after the account or config selection changes during import', async () => {
+    const { api, store, original, selected } = await legacyImportSetup();
+    await expect(
+      store.importHistorical(selected, () => {
+        throw new Error('Account changed');
+      })
+    ).rejects.toThrow();
+    expect(api.file(original.id)).toEqual(original);
+  });
+
+  it('verifies a completed import after a lost patch response without repeating the write', async () => {
+    const { api, store, original, selected } = await legacyImportSetup();
+    const patch = api.patchMetadata.bind(api);
+    vi.spyOn(api, 'patchMetadata').mockImplementationOnce(async (request) => {
+      await patch(request);
+      throw new DriveError('offline', 'Response lost', true);
+    });
+    const result = await store.importHistorical(selected);
+    expect(result.entry.state).toBe('historical');
+    expect(api.file(original.id).bytes).toEqual(original.bytes);
+    expect(api.mutations().filter((action) => action.startsWith('pdf:patch:'))).toHaveLength(1);
+  });
+
   it('allocates above scanned invoices when an older settings save rolled the counter back', async () => {
     const api = new MemoryDriveApi(configuredDrive(await managedPdf()));
     api.replaceFile(configFile(config(7)));

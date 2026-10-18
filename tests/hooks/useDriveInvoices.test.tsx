@@ -77,6 +77,7 @@ function store() {
     saveConfig: vi.fn(async () => snapshot()),
     finalize: vi.fn(async () => ({ entry: entry(), snapshot: snapshot() })),
     refinalize: vi.fn(async () => ({ entry: entry(), snapshot: snapshot() })),
+    importHistorical: vi.fn(async () => ({ entry: entry(), snapshot: snapshot() })),
     downloadVerified: vi.fn(async () => new Uint8Array([1])),
   };
 }

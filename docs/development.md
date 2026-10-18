@@ -13,8 +13,12 @@ bun install
 bun run dev          # native macOS app
 bun run dev:vite     # frontend-only; native APIs unavailable
 bun run build:vite   # frontend bundle
-bun run build        # native macOS bundle
+bun run build        # Apple silicon macOS bundle (aarch64)
 ```
+
+Intel builds are opt-in: install `x86_64-apple-darwin` with `rustup target add`,
+then use `bun run build:intel`. Use `bun run build:universal` only when explicitly
+requiring both architectures; it needs both Rust targets installed.
 
 `bun install` installs the `prek` pre-commit/commit-msg hooks. CI installs with
 `bun install --frozen-lockfile --ignore-scripts`. Keep secrets and local
@@ -126,8 +130,9 @@ signing for distributed releases.
 ## Build and release workflows
 
 `.github/workflows/build-macos.yml` runs on `master`, `v*` tags, and manual
-dispatch. It builds `universal-apple-darwin`, uploads `.app`/`.dmg`, and on tags
-publishes a prerelease with signed `.app.tar.gz`, `.sig`, and updater `latest.json`.
+dispatch. It builds only `aarch64-apple-darwin`, uploads `.app`/`.dmg`, and on tags
+publishes a prerelease with signed `.app.tar.gz`, `.sig`, and updater `latest.json`
+containing only `darwin-aarch64`. Release assets use the `_aarch64` suffix.
 Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets.
 The updater endpoint/public key is configured in `src-tauri/tauri.conf.json`.
 

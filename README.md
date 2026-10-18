@@ -19,5 +19,13 @@ bun run build     # macOS bundle
 - [Architecture and storage](docs/architecture.md)
 - [Development, Google clients, and releases](docs/development.md)
 
+For historical PDFs already in the Drive `Final` folder, use **Import…** on each
+**Not imported** invoice and confirm. Import preserves the PDF, filename, number,
+and allocation counter. The row becomes **Historical**, with freshness unknown;
+Open PDF and Draft Email use the original bytes. Draft Email needs a configured
+studio email address. Historical invoices cannot be re-finalized, and their
+amounts/class counts must be read from the original PDF. Duplicate or malformed
+files must be resolved before import; old Calendar data is not required.
+
 The retained CLI entry point returns `NOT_SUPPORTED`; use the app for Calendar
 access and invoice generation.

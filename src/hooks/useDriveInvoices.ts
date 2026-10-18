@@ -44,6 +44,7 @@ export interface DriveInvoicesState {
   saveConfig(next: AppConfig, base?: DriveConfigSnapshot | null): Promise<DriveConfigSnapshot>;
   finalize(input: FinalizationInput): Promise<DriveInvoiceEntry>;
   refinalize(input: FinalizationInput, entry: DriveInvoiceEntry): Promise<DriveInvoiceEntry>;
+  importHistorical(entry: DriveInvoiceEntry): Promise<DriveInvoiceEntry>;
   downloadVerified(entry: DriveInvoiceEntry): Promise<Uint8Array>;
 }
 
@@ -71,6 +72,7 @@ type DriveInvoiceStoreController = Pick<
   | 'saveConfig'
   | 'finalize'
   | 'refinalize'
+  | 'importHistorical'
   | 'downloadVerified'
 >;
 
@@ -494,6 +496,16 @@ export function useDriveInvoices(options: UseDriveInvoicesOptions): DriveInvoice
     [mutate]
   );
 
+  const importHistorical = useCallback(
+    (entry: DriveInvoiceEntry): Promise<DriveInvoiceEntry> =>
+      mutate(`import:${entry.file.id}`, async ({ store, guard, publish }) => {
+        const result = await store.importHistorical(entry, guard);
+        publish(ready(result.snapshot));
+        return result.entry;
+      }),
+    [mutate]
+  );
+
   useEffect(() => {
     if (options.discoveryEnabled) void requestRefresh(false).catch(() => undefined);
   }, [options.discoveryEnabled, identity, signature, requestRefresh]);
@@ -515,6 +527,7 @@ export function useDriveInvoices(options: UseDriveInvoicesOptions): DriveInvoice
     saveConfig,
     finalize,
     refinalize,
+    importHistorical,
     downloadVerified,
   };
 }

@@ -136,12 +136,15 @@ function availabilityFor(
       : null,
     total === null ? 'Invoice total is unavailable. Check studio rates and student counts.' : null
   );
-  const globalReason = firstReason(sourceError, driveStatusReason(drive), globalConflictReason);
+  const storageReason = firstReason(driveStatusReason(drive), globalConflictReason);
+  const globalReason = firstReason(sourceError, storageReason);
   const selected = row.driveEntries.length === 1 ? row.driveEntries[0] : null;
   const remoteReason = entryReason(row.driveEntries);
   const hasFresh = selected?.state === 'fresh';
   const hasStale = selected?.state === 'stale';
-  const hasVerified = hasFresh || hasStale;
+  const hasHistorical = selected?.state === 'historical';
+  const hasUnmanaged = selected?.state === 'unmanaged';
+  const hasVerified = hasFresh || hasStale || hasHistorical;
   const editReason =
     hasStale && selected !== null && !selected.file.capabilities.canEdit
       ? 'Edit access is required to re-finalize this Drive invoice.'
@@ -159,7 +162,7 @@ function availabilityFor(
     remoteReason !== null && !hasStale ? remoteReason : null
   );
   const openReason = firstReason(
-    globalReason,
+    hasHistorical ? storageReason : globalReason,
     downloadReason,
     hasVerified ? null : (remoteReason ?? 'No verified finalized Drive invoice is available.')
   );
@@ -167,25 +170,40 @@ function availabilityFor(
     openReason,
     row.studioConfigReason,
     studio?.invoiceEmail ? null : 'No invoice email configured.',
-    config.calendarId ? null : 'Set a calendar in Settings before drafting email.'
+    hasHistorical || config.calendarId ? null : 'Set a calendar in Settings before drafting email.'
+  );
+  const importReason = firstReason(
+    storageReason,
+    mutationError,
+    hasUnmanaged ? null : 'Only an unimported PDF can be imported.',
+    selected?.file.capabilities.canEdit ? null : 'Edit access is required to import this PDF.',
+    selected?.file.capabilities.canDownload
+      ? null
+      : 'Download access is required to import this PDF.'
   );
   const preview = action(contentReason);
   const finalize = action(finalizeReason);
   const open = action(openReason);
   const draftEmail = action(draftReason);
-  const reasons = [
-    preview.reason,
-    finalize.reason,
-    open.reason,
-    draftEmail.reason,
-    remoteReason,
-  ].filter(
+  const reasons = (
+    hasHistorical
+      ? [openReason, draftReason, remoteReason]
+      : hasUnmanaged
+        ? [importReason, remoteReason]
+        : [preview.reason, finalize.reason, open.reason, draftEmail.reason, remoteReason]
+  ).filter(
     (reason, index, all): reason is string => reason !== null && all.indexOf(reason) === index
   );
 
   let status: InvoiceDisplayRow['availability']['status'];
   let statusLabel: string;
-  if (contentReason !== null) {
+  if (hasHistorical) {
+    status = 'historical';
+    statusLabel = 'Historical';
+  } else if (hasUnmanaged) {
+    status = 'unmanaged';
+    statusLabel = 'Not imported';
+  } else if (contentReason !== null) {
     status = 'attention';
     statusLabel = 'Needs attention';
   } else if (hasFresh) {
@@ -205,7 +223,16 @@ function availabilityFor(
     statusLabel = 'Not finalized';
   }
 
-  return { status, statusLabel, reasons, preview, finalize, open, draftEmail };
+  return {
+    status,
+    statusLabel,
+    reasons,
+    preview,
+    finalize,
+    importHistorical: action(importReason),
+    open,
+    draftEmail,
+  };
 }
 
 export function InvoicesTab(props: Props) {
@@ -274,7 +301,7 @@ function InvoicesTabContent({
         return {
           row,
           rowKey: rowKey(row),
-          total,
+          total: selected?.state === 'historical' ? null : total,
           invoiceNumber: selected?.invoiceNumber ?? null,
           driveEntry: selected,
           availability: availabilityFor(
@@ -369,10 +396,26 @@ function InvoicesTabContent({
   function handleOpen(row: InvoiceRow): void {
     void runRowAction(row, 'open', async () => {
       const selected = row.driveEntries.length === 1 ? row.driveEntries[0] : null;
-      if (selected?.state !== 'fresh' && selected?.state !== 'stale') {
+      if (
+        selected?.state !== 'fresh' &&
+        selected?.state !== 'stale' &&
+        selected?.state !== 'historical'
+      ) {
         throw new Error('No verified Drive invoice is available');
       }
       await openVerified(selected);
+    });
+  }
+
+  function handleImport(row: InvoiceRow): void {
+    void runRowAction(row, 'import', async () => {
+      const selected = row.driveEntries.length === 1 ? row.driveEntries[0] : null;
+      if (selected?.state !== 'unmanaged') throw new Error('No unique unimported PDF is available');
+      const accepted = await dependencies.confirm(
+        `Import invoice ${selected.invoiceNumber} for ${row.studioName} (${row.label}) as historical? The original PDF and invoice number will be preserved. Its freshness against Calendar and rates will remain unknown.`,
+        { title: 'Import historical invoice', kind: 'info' }
+      );
+      if (accepted) await drive.importHistorical(selected);
     });
   }
 
@@ -380,7 +423,11 @@ function InvoicesTabContent({
     void runRowAction(row, 'draft', async () => {
       const selected = row.driveEntries.length === 1 ? row.driveEntries[0] : null;
       const studio = config.studios[row.studioName];
-      if (selected?.state !== 'fresh' && selected?.state !== 'stale') {
+      if (
+        selected?.state !== 'fresh' &&
+        selected?.state !== 'stale' &&
+        selected?.state !== 'historical'
+      ) {
         throw new Error('No verified Drive invoice is available');
       }
       if (!studio?.invoiceEmail) throw new Error('No invoice email configured.');
@@ -435,6 +482,7 @@ function InvoicesTabContent({
     rowErrors,
     onPreview: handlePreview,
     onFinalize: handleFinalize,
+    onImport: handleImport,
     onOpen: handleOpen,
     onDraftEmail: handleDraftEmail,
     onRefresh: () => void drive.refresh().catch(() => undefined),
@@ -505,7 +553,9 @@ function InvoicesTabContent({
                     >
                       <td className="py-2 pr-4">{row.studioName}</td>
                       <td className="py-2 pr-4">{row.label}</td>
-                      <td className="py-2 pr-4 text-right">{row.classCount}</td>
+                      <td className="py-2 pr-4 text-right">
+                        {availability.status === 'historical' ? '—' : row.classCount}
+                      </td>
                       <td className="py-2 pr-4 text-right font-mono">
                         {total === null ? '—' : `€${total.toFixed(2)}`}
                       </td>
@@ -532,6 +582,7 @@ function InvoicesTabContent({
                             rowAction={rowAction}
                             onPreview={handlePreview}
                             onFinalize={handleFinalize}
+                            onImport={handleImport}
                             onOpen={handleOpen}
                             onDraftEmail={handleDraftEmail}
                           />

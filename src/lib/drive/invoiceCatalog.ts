@@ -20,7 +20,7 @@ import {
   type DriveFileRecord,
   type InvoiceKey,
   type InvoiceSourceFingerprint,
-  type LotusPdfProperties,
+  type LotusPdfMetadata,
 } from './types.js';
 import {
   parseFinalizedInvoiceFilename,
@@ -39,6 +39,7 @@ const PAGE_SIZE = 100;
 export type DriveInvoiceState =
   | 'fresh'
   | 'stale'
+  | 'historical'
   | 'unmanaged'
   | 'duplicate'
   | 'malformed'
@@ -214,7 +215,7 @@ function sourceIndex(sources: readonly CurrentInvoiceSource[]): Map<string, Sour
 function requireManagedProperties(
   file: DriveFileRecord,
   parsed: ParsedFinalizedInvoiceFilename
-): LotusPdfProperties {
+): LotusPdfMetadata {
   const values = requireLotusProperties(file);
   if (values.lotusInvoiceNumber !== parsed.invoiceNumber) {
     throw corrupt('Managed invoice number disagrees with its filename', file.id);
@@ -358,6 +359,11 @@ async function classifyUniqueFile(
       const properties = requireManagedProperties(item.file, parsed);
       const pdfSha256 = await verifyDrivePdf(api, item.file);
       requireDownloadPermission(item.file);
+      if (properties.lotusSchema === 'historical-1') {
+        return entry(item, 'historical', 'Historical invoice; freshness is unknown.', {
+          pdfSha256,
+        });
+      }
       if (source?.count === 1 && source.source != null) {
         const resolvedSource = await resolveCurrentInvoiceSource(
           source.source,
@@ -385,14 +391,12 @@ async function classifyUniqueFile(
       });
     }
 
-    if (source == null) {
-      return entry(item, 'unmanaged', 'No current invoice source maps to this manual PDF');
-    }
-    if (source.count !== 1 || source.source == null) {
-      return entry(item, 'unmanaged', 'Multiple current sources map to this manual PDF');
-    }
     // Scans are read-only: a manual PDF is never adopted, so its freshness is unknown.
-    return entry(item, 'unmanaged', 'Manual PDF was not created by Lotus; freshness is unknown');
+    return entry(
+      item,
+      'unmanaged',
+      'Existing PDF has not been imported. Its freshness is unknown.'
+    );
   } catch (error) {
     if (!isLocallyClassifiableError(error)) throw error;
     return entry(item, error.code === 'permission' ? 'permission' : 'corrupt', errorMessage(error));

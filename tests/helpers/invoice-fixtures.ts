@@ -114,6 +114,7 @@ export function driveState(
     saveConfig: vi.fn(async (next) => ({ ...snapshot.config, config: next })),
     finalize: vi.fn(async () => entry()),
     refinalize: vi.fn(async () => entry()),
+    importHistorical: vi.fn(async () => entry('historical')),
     downloadVerified: vi.fn(async () => new Uint8Array([37, 80, 68, 70])),
     ...overrides,
   };

@@ -47,6 +47,7 @@ export function MobileInvoices({
   rowErrors,
   onPreview,
   onFinalize,
+  onImport,
   onOpen,
   onDraftEmail,
   onRefresh,
@@ -115,7 +116,9 @@ export function MobileInvoices({
                       <div>
                         <dt className="text-gray-500">Classes</dt>
                         <dd className="font-semibold text-gray-900">
-                          {classCountLabel(row.classCount)}
+                          {availability.status === 'historical'
+                            ? '—'
+                            : classCountLabel(row.classCount)}
                         </dd>
                       </div>
                       <div>
@@ -144,6 +147,7 @@ export function MobileInvoices({
                         rowAction={rowAction}
                         onPreview={onPreview}
                         onFinalize={onFinalize}
+                        onImport={onImport}
                         onOpen={onOpen}
                         onDraftEmail={onDraftEmail}
                       />

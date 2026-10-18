@@ -21,7 +21,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -49,8 +49,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
 
-      - name: Build Tauri app (universal binary)
-        run: bun run build -- --target universal-apple-darwin
+      - name: Build Tauri app (Apple silicon)
+        run: bun run build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -58,7 +58,7 @@ jobs:
 
       - name: List bundle output
         run: |
-          BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+          BUNDLE=src-tauri/target/aarch64-apple-darwin/release/bundle
           echo "=== All bundle files ==="
           find "$BUNDLE" -type f | sort
 
@@ -66,14 +66,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Lotus-Teaching-Invoices-app
-          path: src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app
           if-no-files-found: error
 
       - name: Upload .dmg installer
         uses: actions/upload-artifact@v4
         with:
           name: Lotus-Teaching-Invoices-dmg
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
       - name: Prepare release assets
@@ -82,7 +82,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+          BUNDLE=src-tauri/target/aarch64-apple-darwin/release/bundle
           VERSION=$(jq -r .version src-tauri/tauri.conf.json)
           ASSETS=release-assets
           mkdir -p "$ASSETS"
@@ -99,8 +99,8 @@ jobs:
 
           SIG_FILE="$TAR.sig"
 
-          cp "$TAR" "$ASSETS/Lotus.Teaching.Invoices_universal.app.tar.gz"
-          cp "$SIG_FILE" "$ASSETS/Lotus.Teaching.Invoices_universal.app.tar.gz.sig"
+          cp "$TAR" "$ASSETS/Lotus.Teaching.Invoices_aarch64.app.tar.gz"
+          cp "$SIG_FILE" "$ASSETS/Lotus.Teaching.Invoices_aarch64.app.tar.gz.sig"
 
           SIG=$(cat "$SIG_FILE")
 
@@ -111,17 +111,9 @@ jobs:
             "notes": "See the assets to download this version and install.",
             "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "platforms": {
-              "darwin-universal": {
-                "signature": "$SIG",
-                "url": "https://github.com/damageboy/lotus-teaching-invoices/releases/download/v${VERSION}/Lotus.Teaching.Invoices_universal.app.tar.gz"
-              },
               "darwin-aarch64": {
                 "signature": "$SIG",
-                "url": "https://github.com/damageboy/lotus-teaching-invoices/releases/download/v${VERSION}/Lotus.Teaching.Invoices_universal.app.tar.gz"
-              },
-              "darwin-x86_64": {
-                "signature": "$SIG",
-                "url": "https://github.com/damageboy/lotus-teaching-invoices/releases/download/v${VERSION}/Lotus.Teaching.Invoices_universal.app.tar.gz"
+                "url": "https://github.com/damageboy/lotus-teaching-invoices/releases/download/v${VERSION}/Lotus.Teaching.Invoices_aarch64.app.tar.gz"
               }
             }
           }

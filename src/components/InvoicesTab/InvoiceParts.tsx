@@ -14,11 +14,20 @@ export interface InvoiceDisplayRow {
   invoiceNumber: string | null;
   driveEntry: DriveInvoiceEntry | null;
   availability: {
-    status: 'notFinalized' | 'fresh' | 'stale' | 'setup' | 'attention' | 'blocked';
+    status:
+      | 'notFinalized'
+      | 'fresh'
+      | 'stale'
+      | 'historical'
+      | 'unmanaged'
+      | 'setup'
+      | 'attention'
+      | 'blocked';
     statusLabel: string;
     reasons: string[];
     preview: InvoiceActionAvailability;
     finalize: InvoiceActionAvailability;
+    importHistorical: InvoiceActionAvailability;
     open: InvoiceActionAvailability;
     draftEmail: InvoiceActionAvailability;
   };
@@ -27,6 +36,7 @@ export interface InvoiceDisplayRow {
 export interface InvoiceRowHandlers {
   onPreview: (row: InvoiceRow) => void;
   onFinalize: (row: InvoiceRow) => void;
+  onImport: (row: InvoiceRow) => void;
   onOpen: (row: InvoiceRow) => void;
   onDraftEmail: (row: InvoiceRow) => void;
 }
@@ -89,17 +99,23 @@ export function InvoiceActions({
   rowAction,
   onPreview,
   onFinalize,
+  onImport,
   onOpen,
   onDraftEmail,
 }: ActionsProps) {
   const mobile = layout === 'mobile';
   const busy = operationKey !== null || rowAction !== null;
+  const importing = driveEntry?.state === 'unmanaged';
   const actions = [
     {
       key: 'finalize',
-      availability: availability.finalize,
-      onClick: onFinalize,
-      label: finalizeLabel(row, driveEntry, operationKey),
+      availability: importing ? availability.importHistorical : availability.finalize,
+      onClick: importing ? onImport : onFinalize,
+      label: importing
+        ? operationKey === `import:${driveEntry.file.id}`
+          ? 'Importing…'
+          : 'Import…'
+        : finalizeLabel(row, driveEntry, operationKey),
       mobileClass: 'bg-indigo-600 text-white',
       desktopClass: 'bg-indigo-50 text-indigo-700',
     },

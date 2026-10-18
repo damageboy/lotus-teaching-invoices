@@ -57,6 +57,83 @@ function historical(
 }
 
 describe('Drive-backed InvoicesTab', () => {
+  it.each(layouts)(
+    'imports a legacy PDF after confirmation without Calendar input on %s',
+    async (layout) => {
+      const selected = entry('unmanaged');
+      const drive = driveState('ready', {
+        entries: [selected],
+        importHistorical: vi.fn(async () => entry('historical')),
+      });
+      const deps = dependencies();
+      renderTab({
+        layout,
+        classes: [],
+        sourceError: 'Old Calendar input is unavailable',
+        drive,
+        dependencies: deps,
+      });
+      expect(bodyText()).toContain('Not imported');
+      expect(button('Import…').disabled).toBe(false);
+      await click(button('Import…'));
+      await waitFor(() => expect(drive.importHistorical).toHaveBeenCalledWith(selected));
+      expect(deps.confirm).toHaveBeenCalledWith(
+        expect.stringContaining('freshness'),
+        expect.any(Object)
+      );
+      expect(drive.finalize).not.toHaveBeenCalled();
+      expect(drive.refinalize).not.toHaveBeenCalled();
+      expect(deps.generateAndOpenPdf).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not import when confirmation is cancelled', async () => {
+    const drive = driveState('ready', { entries: [entry('unmanaged')], importHistorical: vi.fn() });
+    const deps = dependencies();
+    deps.confirm.mockResolvedValue(false);
+    renderTab({ drive, dependencies: deps });
+    await click(button('Import…'));
+    expect(drive.importHistorical).not.toHaveBeenCalled();
+  });
+
+  it.each(layouts)(
+    'opens and emails historical originals without Calendar input on %s',
+    async (layout) => {
+      const original = entry('historical', {
+        message: 'Historical invoice; freshness is unknown.',
+      });
+      const drive = driveState('ready', { entries: [original] });
+      const deps = dependencies();
+      renderTab({
+        layout,
+        classes: [],
+        sourceError: 'Calendar input unavailable',
+        drive,
+        dependencies: deps,
+      });
+      expect(bodyText()).toContain('Historical');
+      expect(bodyText()).not.toContain('This invoice is already finalized');
+      expectReadActions(true);
+      expect(button('Finalize PDF').disabled).toBe(true);
+      await click(button('Open PDF'));
+      await waitFor(() =>
+        expect(deps.openPdfBytes).toHaveBeenCalledWith(
+          original.filename,
+          new Uint8Array([37, 80, 68, 70])
+        )
+      );
+      await click(button('Draft Email'));
+      await waitFor(() =>
+        expect(deps.createGmailDraft).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pdfFilename: original.filename,
+            pdfBytes: new Uint8Array([37, 80, 68, 70]),
+          })
+        )
+      );
+    }
+  );
+
   it.each(layouts)('renders no invoice content when Drive is unconfigured on %s', (layout) => {
     const { container } = renderTab({ layout, drive: driveState('unconfigured') });
     expect(container.innerHTML).toBe('');
