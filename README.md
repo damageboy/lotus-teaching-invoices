@@ -23,8 +23,9 @@ For historical PDFs already in the Drive `Final` folder, use **Import…** on ea
 **Not imported** invoice and confirm. Import preserves the PDF, filename, number,
 and allocation counter. The row becomes **Historical**, with freshness unknown;
 Open PDF and Draft Email use the original bytes. Draft Email needs a configured
-studio email address. Historical invoices cannot be re-finalized, and their
-amounts/class counts must be read from the original PDF. Duplicate or malformed
+studio email address. Historical invoices cannot be re-finalized. When Calendar
+data is available, their rows retain the current class count and computed amount;
+these calculations may differ from the original PDF. Duplicate or malformed
 files must be resolved before import; old Calendar data is not required.
 
 The retained CLI entry point returns `NOT_SUPPORTED`; use the app for Calendar

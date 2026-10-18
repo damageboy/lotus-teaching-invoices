@@ -58,6 +58,44 @@ function historical(
 
 describe('Drive-backed InvoicesTab', () => {
   it.each(layouts)(
+    'retains current class count and calculated total after import on %s',
+    (layout) => {
+      const initial = props({
+        layout,
+        drive: driveState('ready', { entries: [entry('unmanaged')] }),
+      });
+      const view = render(<InvoicesTab {...initial} />);
+      const expectCalculatedValues = () => {
+        expect(screen.getByText('€50.00')).toBeTruthy();
+        expect(
+          layout === 'desktop'
+            ? screen.getByRole('cell', { name: '1', exact: true })
+            : screen.getByText('1 class')
+        ).toBeTruthy();
+      };
+      expectCalculatedValues();
+
+      view.rerender(
+        <InvoicesTab
+          {...initial}
+          drive={driveState('ready', {
+            entries: [
+              entry('historical', { message: 'Historical invoice; freshness is unknown.' }),
+            ],
+          })}
+        />
+      );
+
+      expectCalculatedValues();
+      expect(bodyText()).toContain('Historical');
+      expect(bodyText()).toContain('freshness is unknown');
+      expect(bodyText()).toContain('current Calendar data and rates');
+      expectReadActions(true);
+      expect(button('Finalize PDF').disabled).toBe(true);
+    }
+  );
+
+  it.each(layouts)(
     'imports a legacy PDF after confirmation without Calendar input on %s',
     async (layout) => {
       const selected = entry('unmanaged');
@@ -113,6 +151,7 @@ describe('Drive-backed InvoicesTab', () => {
       });
       expect(bodyText()).toContain('Historical');
       expect(bodyText()).not.toContain('This invoice is already finalized');
+      expect(bodyText()).not.toContain('€0.00');
       expectReadActions(true);
       expect(button('Finalize PDF').disabled).toBe(true);
       await click(button('Open PDF'));

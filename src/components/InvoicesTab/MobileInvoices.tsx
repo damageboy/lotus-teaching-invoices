@@ -116,7 +116,7 @@ export function MobileInvoices({
                       <div>
                         <dt className="text-gray-500">Classes</dt>
                         <dd className="font-semibold text-gray-900">
-                          {availability.status === 'historical'
+                          {availability.status === 'historical' && row.classCount === 0
                             ? '—'
                             : classCountLabel(row.classCount)}
                         </dd>

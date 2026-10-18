@@ -187,7 +187,14 @@ function availabilityFor(
   const draftEmail = action(draftReason);
   const reasons = (
     hasHistorical
-      ? [openReason, draftReason, remoteReason]
+      ? [
+          openReason,
+          draftReason,
+          remoteReason,
+          row.classCount > 0
+            ? 'Figures shown use current Calendar data and rates; the imported PDF may differ.'
+            : null,
+        ]
       : hasUnmanaged
         ? [importReason, remoteReason]
         : [preview.reason, finalize.reason, open.reason, draftEmail.reason, remoteReason]
@@ -301,7 +308,7 @@ function InvoicesTabContent({
         return {
           row,
           rowKey: rowKey(row),
-          total: selected?.state === 'historical' ? null : total,
+          total: selected?.state === 'historical' && row.classCount === 0 ? null : total,
           invoiceNumber: selected?.invoiceNumber ?? null,
           driveEntry: selected,
           availability: availabilityFor(
@@ -554,7 +561,9 @@ function InvoicesTabContent({
                       <td className="py-2 pr-4">{row.studioName}</td>
                       <td className="py-2 pr-4">{row.label}</td>
                       <td className="py-2 pr-4 text-right">
-                        {availability.status === 'historical' ? '—' : row.classCount}
+                        {availability.status === 'historical' && row.classCount === 0
+                          ? '—'
+                          : row.classCount}
                       </td>
                       <td className="py-2 pr-4 text-right font-mono">
                         {total === null ? '—' : `€${total.toFixed(2)}`}
