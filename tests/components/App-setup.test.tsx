@@ -123,6 +123,8 @@ function renderReadyApp() {
 
 async function settleLocalPointerRead(): Promise<void> {
   await waitFor(() => expect(driveOptions?.pointer).toMatchObject({ kind: 'absent' }));
+  // The pointer is observed during render; flush startup tab-selection effects before clicks.
+  await act(async () => {});
 }
 
 beforeEach(() => {

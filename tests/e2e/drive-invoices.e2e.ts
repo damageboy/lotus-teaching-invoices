@@ -672,7 +672,9 @@ describe('Desktop Drive invoices with external changes', () => {
     });
     await refreshDrive();
     const row = await invoiceRow('July 2026');
-    await expect(row).toHaveText(/Manual PDF was not created by Lotus/);
+    await expect(row).toHaveText(/Not imported/);
+    await expect(row).toHaveText(/Its freshness is unknown/);
+    await expect(row.$('button=Import…')).toBeEnabled();
     const manual = (await state()).files.find((file) => file.id === original.id)!;
     expect({
       id: manual.id,
