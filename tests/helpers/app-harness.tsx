@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 import type { AppConfig } from '../../src/lib/types.js';
 import { appConfig } from './config-fixtures.js';
 import { installReactTestEnvironment } from './react-test-env.js';
+import { calendarController } from './setup-fixtures.js';
 
 export const restoreEnvironment = installReactTestEnvironment();
 (globalThis as unknown as { __APP_VERSION__: string }).__APP_VERSION__ = 'test';
@@ -118,19 +119,11 @@ vi.mock('../../src/hooks/useCalendarEditing.js', () => ({
   useCalendarEditing: () => ({ canEdit: false }),
 }));
 vi.mock('../../src/hooks/useCalendarPicker.js', () => ({
-  useCalendarPicker: ({ config }: { config: AppConfig }) => ({
-    calendars: null,
-    listOpen: false,
-    loading: false,
-    saving: false,
-    error: null,
-    selectedName: config.calendarName ?? 'Not configured',
-    connectionStatus: config.calendarId?.trim() ? 'accessible' : 'missing',
-    openList: vi.fn(async () => undefined),
-    select: vi.fn(async () => undefined),
-    closeList: vi.fn(),
-    retryValidation: vi.fn(async () => undefined),
-  }),
+  useCalendarPicker: ({ config }: { config: AppConfig }) =>
+    calendarController({
+      selectedName: config.calendarName ?? 'Not configured',
+      connectionStatus: config.calendarId?.trim() ? 'accessible' : 'missing',
+    }),
 }));
 vi.mock('../../src/hooks/useCompactLayout.js', () => ({
   useCompactLayout: () => harness.compact,

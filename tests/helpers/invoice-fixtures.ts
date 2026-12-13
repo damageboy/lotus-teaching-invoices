@@ -4,8 +4,8 @@ import type { InvoicesTab } from '../../src/components/InvoicesTab/index.js';
 import type { DriveInvoicesState } from '../../src/hooks/useDriveInvoices.js';
 import type { DriveInvoiceEntry } from '../../src/lib/drive/invoiceCatalog.js';
 import type { DriveStoreSnapshot } from '../../src/lib/drive/invoiceStore.js';
-import type { DriveFileRecord } from '../../src/lib/drive/types.js';
 import type { AppConfig, ParsedClass } from '../../src/lib/types.js';
+import { memoryFile, memoryFolder } from '../drive/memoryDriveApi.js';
 import { appConfig, studio } from './config-fixtures.js';
 
 export const config: AppConfig = appConfig({
@@ -27,31 +27,6 @@ export const currentClass: ParsedClass = {
   studentCount: 2,
 };
 
-function file(id: string, name: string, mimeType: string, parents: string[]): DriveFileRecord {
-  const folder = mimeType === 'application/vnd.google-apps.folder';
-  return {
-    id,
-    name,
-    mimeType,
-    parents,
-    driveId: null,
-    ownedByMe: true,
-    trashed: false,
-    version: '2',
-    size: folder ? null : '4',
-    md5Checksum: null,
-    sha256Checksum: folder ? null : 'a'.repeat(64),
-    properties: {},
-    etag: '"pdf-v2"',
-    capabilities: {
-      canListChildren: folder,
-      canAddChildren: folder,
-      canEdit: true,
-      canDownload: !folder,
-    },
-  };
-}
-
 export function entry(
   state: DriveInvoiceEntry['state'] = 'fresh',
   overrides: Partial<DriveInvoiceEntry> = {}
@@ -59,7 +34,13 @@ export function entry(
   const filename = '12-2026-yoga-2026-07.pdf';
   return {
     key: { studioSlug: 'yoga', monthKey: '2026-07' },
-    file: file('pdf-yoga-2026-07', filename, 'application/pdf', ['final-folder']),
+    file: memoryFile({
+      id: 'pdf-yoga-2026-07',
+      name: filename,
+      parents: ['final-folder'],
+      size: '4',
+      sha256Checksum: 'a'.repeat(64),
+    }),
     filename,
     invoiceNumber: '12/2026',
     state,
@@ -70,34 +51,37 @@ export function entry(
   };
 }
 
-export function driveState(
-  status: DriveInvoicesState['status'],
-  overrides: Partial<DriveInvoicesState> & { entries?: DriveInvoiceEntry[] } = {}
-): DriveInvoicesState {
-  const snapshot: DriveStoreSnapshot = {
+export function driveSnapshot(entries: DriveInvoiceEntry[] = []): DriveStoreSnapshot {
+  return {
     config: {
       config,
-      file: {
-        ...file('config', 'lotus-invoices-config.yaml', 'application/yaml', ['root-folder']),
+      file: memoryFile({
+        id: 'config',
+        name: 'lotus-invoices-config.yaml',
+        mimeType: 'application/yaml',
+        parents: ['root-folder'],
         properties: { lotusConfigSchema: '1' },
-      },
+      }),
     },
     stagedRoot: {
       root: { folderId: 'root-folder', driveId: null, folderName: 'Lotus Invoices' },
-      rootFile: file('root-folder', 'Lotus Invoices', 'application/vnd.google-apps.folder', [
-        'root',
-      ]),
-      finalFolder: file('final-folder', 'Final', 'application/vnd.google-apps.folder', [
-        'root-folder',
-      ]),
+      rootFile: memoryFolder('root-folder', 'Lotus Invoices', ['root']),
+      finalFolder: memoryFolder('final-folder', 'Final', ['root-folder']),
     },
     scan: {
-      entries: overrides.entries ?? [],
+      entries,
       warnings: [],
       blockingConflicts: [],
       maxSequenceByYear: {},
     },
   };
+}
+
+export function driveState(
+  status: DriveInvoicesState['status'],
+  { entries, ...overrides }: Partial<DriveInvoicesState> & { entries?: DriveInvoiceEntry[] } = {}
+): DriveInvoicesState {
+  const snapshot = overrides.snapshot ?? driveSnapshot(entries);
   return {
     status,
     configSnapshot: status === 'ready' ? snapshot.config : null,

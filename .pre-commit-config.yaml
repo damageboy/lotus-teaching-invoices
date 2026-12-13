@@ -31,6 +31,13 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
+      - id: tsc-tests
+        name: TypeScript (Vitest)
+        entry: bunx tsc --project tsconfig.tests.json
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
       - id: test
         name: Unit tests
         entry: bun run test

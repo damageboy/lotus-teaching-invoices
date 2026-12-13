@@ -36,7 +36,7 @@ checks before release.
 | `bun run test`                                | Unit/component/hook suite; excludes Android bundle/APK integration tests          |
 | `bun run test:watch`                          | Unit suite in watch mode                                                          |
 | `bun run test:integration`                    | Android bundle integration test                                                   |
-| `bun run verify:calendar-editing`             | Calendar edit slice, both TS checks, native edit tests                            |
+| `bun run verify:calendar-editing`             | Calendar edit slice, app and CLI type checks, native edit tests                   |
 | `bun run verify:drive-invoices`               | Drive/config/PDF/auth slice, Android bundle gate, TS checks, native API/PDF tests |
 | `bun run verify:oauth-source`                 | Tracked-source OAuth secret boundary scan                                         |
 | `bun run verify:android-oauth-bundle`         | Source/artifact scanner tests plus Android frontend build inspection              |
@@ -50,6 +50,7 @@ unit command will include them. Vitest integration is separate from app E2E.
 ```bash
 bunx tsc --project tsconfig.app.json --noEmit
 bunx tsc --project tsconfig.json --noEmit
+bunx tsc --project tsconfig.tests.json
 cargo test --manifest-path src-tauri/Cargo.toml --features webdriver
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --features webdriver -- -D warnings
@@ -57,8 +58,9 @@ git diff --check
 ```
 
 Report literal formatter/Clippy failures; do not hide baseline warnings with
-unrecorded allowances. Pre-commit runs OAuth source scan, Prettier, both TS
-checks, and the unit suite; commit-msg runs Ad-Blocker.
+unrecorded allowances. Pre-commit runs the OAuth source scan, Prettier,
+TypeScript checks for the app, CLI and Vitest suites, and the unit suite.
+The commit-msg hook runs Ad-Blocker.
 
 `bun run e2e` builds a `VITE_LOTUS_E2E=1` frontend into `.cache/e2e/dist` and a
 `--features webdriver` binary into `.cache/e2e/webdriver-target` (Cargo decides

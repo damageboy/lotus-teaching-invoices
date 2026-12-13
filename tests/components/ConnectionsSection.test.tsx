@@ -1,10 +1,8 @@
 import React from 'react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { installReactTestEnvironment } from '../helpers/react-test-env.js';
-import type { CalendarPickerController } from '../../src/hooks/useCalendarPicker.js';
-import type { DriveFolderController } from '../../src/hooks/useDriveFolderController.js';
-import type { DriveInvoicesState } from '../../src/hooks/useDriveInvoices.js';
-import type { DriveStoreSnapshot } from '../../src/lib/drive/invoiceStore.js';
+import { calendarController, driveController } from '../helpers/setup-fixtures.js';
+import { driveSnapshot, driveState } from '../helpers/invoice-fixtures.js';
 import type { ConnectionsSectionProps } from '../../src/components/setup/ConnectionsSection.js';
 
 const restoreDom = installReactTestEnvironment();
@@ -14,64 +12,12 @@ const { ConnectionsSection } = await import('../../src/components/setup/Connecti
 
 afterEach(() => cleanup());
 
-function calendarController(
-  overrides: Partial<CalendarPickerController> = {}
-): CalendarPickerController {
-  return {
-    calendars: null,
-    listOpen: false,
-    loading: false,
-    saving: false,
-    error: null,
-    selectedName: 'Not configured',
-    openList: vi.fn(async () => undefined),
-    select: vi.fn(async () => undefined),
-    closeList: vi.fn(),
-    ...overrides,
-  };
-}
-
-function driveController(overrides: Partial<DriveFolderController> = {}): DriveFolderController {
-  return {
-    dialogOpen: false,
-    opening: false,
-    error: null,
-    openDialog: vi.fn(async () => undefined),
-    closeDialog: vi.fn(),
-    scanCandidate: vi.fn(async () => ({
-      entries: [],
-      warnings: [],
-      blockingConflicts: [],
-      maxSequenceByYear: {},
-    })),
-    confirmRoot: vi.fn(async () => undefined),
-    retry: vi.fn(async () => undefined),
-    ...overrides,
-  };
-}
-
-function configuredSnapshot(folderName: string): DriveStoreSnapshot {
-  return {
-    stagedRoot: { root: { folderId: 'root-a', driveId: null, folderName } },
-  } as DriveStoreSnapshot;
-}
-
-function driveState(overrides: Record<string, unknown> = {}) {
-  return {
-    status: 'unconfigured' as const,
-    snapshot: null,
-    error: null,
-    operationKey: null,
-    ...overrides,
-  };
-}
-
 function props(overrides: Partial<ConnectionsSectionProps> = {}): ConnectionsSectionProps {
   return {
     layout: 'desktop',
     calendarConfigured: false,
     calendarPicker: calendarController(),
-    drive: driveState(),
+    drive: driveState('unconfigured'),
     driveFolder: driveController(),
     ...overrides,
   };
@@ -95,8 +41,11 @@ describe('ConnectionsSection', () => {
       <ConnectionsSection
         {...props({
           calendarConfigured: true,
-          calendarPicker: calendarController({ selectedName: 'Teaching' }),
-          drive: driveState({ status: 'offline', snapshot: configuredSnapshot('Lotus invoices') }),
+          calendarPicker: calendarController({
+            selectedName: 'Teaching',
+            connectionStatus: 'accessible',
+          }),
+          drive: driveState('offline', { snapshot: driveSnapshot() }),
           driveFolder: driveController({
             error: 'Google Drive is temporarily unavailable',
             retry: onRetry,
@@ -105,7 +54,7 @@ describe('ConnectionsSection', () => {
       />
     );
     expect(document.body.textContent).toContain('Teaching');
-    expect(document.body.textContent).toContain('Lotus invoices');
+    expect(document.body.textContent).toContain('Lotus Invoices');
     expect(document.body.textContent).toContain('Google Drive is temporarily unavailable');
     fireEvent.click(screen.getByRole('button', { name: 'Retry Google Drive' }));
     expect(onRetry).toHaveBeenCalledOnce();

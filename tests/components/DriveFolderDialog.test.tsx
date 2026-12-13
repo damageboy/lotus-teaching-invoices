@@ -7,7 +7,8 @@ import type {
 } from '../../src/lib/drive/folders.js';
 import type { DriveInvoiceEntry, DriveInvoiceScan } from '../../src/lib/drive/invoiceCatalog.js';
 import type { DriveFileRecord } from '../../src/lib/drive/types.js';
-import { deferred } from '../helpers/deferred.js';
+import { memoryFile, memoryFolder } from '../drive/memoryDriveApi.js';
+import { deferred, type Deferred } from '../helpers/deferred.js';
 import { installReactTestEnvironment } from '../helpers/react-test-env.js';
 
 const restoreDom = installReactTestEnvironment();
@@ -25,34 +26,7 @@ afterEach(() => cleanup());
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
 
-function folder(
-  id: string,
-  name: string,
-  overrides: Partial<DriveFileRecord> = {}
-): DriveFileRecord {
-  return {
-    id,
-    name,
-    mimeType: 'application/vnd.google-apps.folder',
-    parents: ['root'],
-    driveId: null,
-    ownedByMe: true,
-    trashed: false,
-    version: '1',
-    size: null,
-    md5Checksum: null,
-    sha256Checksum: null,
-    properties: {},
-    capabilities: {
-      canListChildren: true,
-      canAddChildren: true,
-      canEdit: true,
-      canDownload: false,
-    },
-    etag: '"folder-etag"',
-    ...overrides,
-  };
-}
+const folder = (id: string, name: string) => memoryFolder(id, name, ['root']);
 
 function invoiceEntry(state: DriveInvoiceEntry['state'], id: string): DriveInvoiceEntry {
   return {
@@ -60,9 +34,10 @@ function invoiceEntry(state: DriveInvoiceEntry['state'], id: string): DriveInvoi
       state === 'malformed' || state === 'corrupt'
         ? null
         : { studioSlug: `studio-${id}`, monthKey: '2026-08' },
-    file: {
-      ...folder(id, `${id}.pdf`),
-      mimeType: 'application/pdf',
+    file: memoryFile({
+      id,
+      name: `${id}.pdf`,
+      parents: ['root'],
       size: '4',
       capabilities: {
         canListChildren: false,
@@ -70,7 +45,7 @@ function invoiceEntry(state: DriveInvoiceEntry['state'], id: string): DriveInvoi
         canEdit: state !== 'permission',
         canDownload: state !== 'permission',
       },
-    },
+    }),
     filename: `${id}.pdf`,
     invoiceNumber: state === 'malformed' ? null : '3/2026',
     state,
@@ -104,16 +79,14 @@ const sharedDrive = (id: string, name: string): DriveLocation => ({
   name,
   driveId: id,
 });
-const sharedInvoices = folder('shared-invoices', '2026 Invoices', {
-  parents: ['shared-a'],
+const sharedInvoices = memoryFolder('shared-invoices', '2026 Invoices', ['shared-a'], {
   driveId: 'shared-a',
   ownedByMe: false,
 });
 const stagedShared: StagedDriveRoot = {
   root: { folderId: sharedInvoices.id, driveId: 'shared-a', folderName: sharedInvoices.name },
   rootFile: sharedInvoices,
-  finalFolder: folder('final-a', 'Final', {
-    parents: [sharedInvoices.id],
+  finalFolder: memoryFolder('final-a', 'Final', [sharedInvoices.id], {
     driveId: 'shared-a',
     ownedByMe: false,
   }),
@@ -234,11 +207,10 @@ describe('DriveFolderDialog', () => {
   });
 
   it.each([
-    ['successful', (activation: ReturnType<typeof deferred>) => activation.resolve()],
+    ['successful', (activation: Deferred<void>) => activation.resolve()],
     [
       'failed',
-      (activation: ReturnType<typeof deferred>) =>
-        activation.reject(new Error('old activation failed')),
+      (activation: Deferred<void>) => activation.reject(new Error('old activation failed')),
     ],
   ] as const)(
     'ignores a %s activation from a closed session after reopening and confirming again',
@@ -299,7 +271,7 @@ describe('DriveFolderDialog', () => {
 
   it('navigates back and through breadcrumbs using folder IDs as the service authority', async () => {
     const parent = folder('parent-id', 'Parent');
-    const child = folder('child-id', 'Child', { parents: ['parent-id'] });
+    const child = memoryFolder('child-id', 'Child', ['parent-id']);
     const listChildren = vi.fn(async (_location: DriveLocation, parentId: string) => ({
       folders: parentId === 'root' ? [parent] : parentId === parent.id ? [child] : [],
       nextPageToken: null,

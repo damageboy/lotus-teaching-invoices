@@ -15,49 +15,11 @@ import {
   unmountApps,
 } from '../helpers/app-harness.js';
 import { deferred } from '../helpers/deferred.js';
+import { driveSnapshot, driveState as makeDriveState } from '../helpers/invoice-fixtures.js';
 
-const candidateFolder = {
-  id: 'invoice-root',
-  name: 'Invoice Root',
-  mimeType: 'application/vnd.google-apps.folder',
-  parents: ['root'],
-  driveId: null,
-  ownedByMe: true,
-  trashed: false,
-  capabilities: { canAddChildren: true, canDownload: false, canEdit: true, canListChildren: true },
-  properties: {},
-  size: null,
-  sha256Checksum: null,
-  md5Checksum: null,
-  etag: '"invoice-root"',
-  version: '1',
-};
-const candidateRoot = {
-  root: { folderId: 'invoice-root', driveId: null, folderName: 'Invoice Root' },
-  rootFile: candidateFolder,
-  finalFolder: { ...candidateFolder, id: 'final-root', name: 'Final', parents: ['invoice-root'] },
-};
-const readySnapshot = {
-  stagedRoot: { root: { folderId: 'root-a', driveId: null, folderName: 'Lotus invoices' } },
-} as DriveStoreSnapshot;
-const readyDriveState: DriveInvoicesState = {
-  status: 'ready',
-  configSnapshot: null,
-  snapshot: readySnapshot,
-  error: null,
-  operationKey: null,
-  recovery: null,
-  refresh: vi.fn(async () => undefined),
-  sources: [],
-  setSources: vi.fn(),
-  resolveRoot: vi.fn(async () => ({ kind: 'activated' as const, snapshot: readySnapshot })),
-  completeNewRoot: vi.fn(async () => readySnapshot),
-  confirmRecoveryCandidate: vi.fn(async () => readySnapshot),
-  saveConfig: vi.fn(async () => ({}) as never),
-  finalize: vi.fn(),
-  refinalize: vi.fn(),
-  downloadVerified: vi.fn(async () => new Uint8Array()),
-};
+const candidateSnapshot = driveSnapshot();
+const candidateRoot = candidateSnapshot.stagedRoot;
+const readyDriveState = makeDriveState('ready', { snapshot: candidateSnapshot });
 let driveState: DriveInvoicesState;
 let driveOptions: UseDriveInvoicesOptions | null = null;
 
@@ -74,10 +36,10 @@ vi.mock('../../src/lib/drive/folders.js', () => ({
       return [{ kind: 'myDrive', id: 'root', name: 'My Drive', driveId: null }];
     }
     async listChildren(_location: unknown, parentId: string) {
-      return { folders: parentId === 'root' ? [candidateFolder] : [], nextPageToken: null };
+      return { folders: parentId === 'root' ? [candidateRoot.rootFile] : [], nextPageToken: null };
     }
     async createChild() {
-      return candidateFolder;
+      return candidateRoot.rootFile;
     }
     async stageRoot() {
       return candidateRoot;
@@ -107,10 +69,21 @@ function configureCalendar() {
   harness.config = { ...harness.config, calendarId: 'calendar-a', calendarName: 'Teaching' };
 }
 
+async function activateCandidate() {
+  await click(button('Pick Drive folder…'));
+  await screen.findByRole('dialog', { name: 'Choose Drive invoice folder' });
+  await click(button('Create / Select folder…'));
+  await click(await screen.findByRole('button', { name: 'My Drive' }));
+  await click(await screen.findByRole('button', { name: 'Lotus Invoices' }));
+  await click(button('Use this folder'));
+  await screen.findByText('0 recognized invoices');
+  await click(button('Activate for all devices'));
+}
+
 function renderDriveStepApp() {
   configureCalendar();
   harness.authorization = { ...harness.authorization, hasDrive: true };
-  driveState = { ...driveState, status: 'unconfigured', snapshot: null };
+  driveState = makeDriveState('unconfigured');
   return renderApp();
 }
 
@@ -129,7 +102,7 @@ async function settleLocalPointerRead(): Promise<void> {
 
 beforeEach(() => {
   resetHarness();
-  driveState = { ...readyDriveState, status: 'authorizationRequired', snapshot: null };
+  driveState = makeDriveState('authorizationRequired');
   driveOptions = null;
   harness.buildCurrentInvoiceSources.mockImplementation(() => new Promise(() => {}));
 });
@@ -149,29 +122,22 @@ describe('App startup', () => {
         driveState = { ...driveState, status: 'offline' };
         throw new Error('Drive upload interrupted');
       }
-      const snapshot = {
-        ...readySnapshot,
-        stagedRoot: candidateRoot,
-        config: { file: { parents: [candidateRoot.root.folderId] } },
-      } as DriveStoreSnapshot;
-      driveState = { ...readyDriveState, snapshot, completeNewRoot };
-      return snapshot;
+      driveState = { ...readyDriveState, completeNewRoot };
+      return candidateSnapshot;
     });
     harness.authorization = { ...harness.authorization, hasDrive: true };
     driveState = {
       ...driveState,
       status: 'unconfigured',
-      resolveRoot: vi.fn(async () => ({ kind: 'calendarRequired', stagedRoot: candidateRoot })),
+      resolveRoot: vi.fn(async () => ({
+        kind: 'calendarRequired' as const,
+        stagedRoot: candidateRoot,
+      })),
       completeNewRoot,
     };
     const view = renderApp();
     await settleLocalPointerRead();
-    await click(button('Pick Drive folder…'));
-    await click(button('Create / Select folder…'));
-    await click(await screen.findByRole('button', { name: 'My Drive' }));
-    await click(await screen.findByRole('button', { name: 'Invoice Root' }));
-    await click(button('Use this folder'));
-    await click(await screen.findByRole('button', { name: 'Activate for all devices' }));
+    await activateCandidate();
     await screen.findByText('Choose your teaching calendar');
     configureCalendar();
     view.rerender();
@@ -216,6 +182,8 @@ describe('App startup', () => {
     await waitFor(() =>
       expect(driveOptions?.pointer).toMatchObject({ kind: 'valid', fileId: 'config-file-7' })
     );
+    await screen.findByText('Calendar content');
+    expect(welcome()).toBeNull();
   });
 
   it('removes the exact legacy YAML after a cloud config is loaded', async () => {
@@ -252,10 +220,7 @@ describe('App startup', () => {
     driveState = {
       ...driveState,
       status: 'loading',
-      configSnapshot: {
-        file: { id: 'config-file', parents: ['root-a'] },
-        config: harness.config,
-      } as never,
+      configSnapshot: { file: candidateSnapshot.config.file, config: harness.config },
       snapshot: null,
     };
     renderApp();
@@ -283,6 +248,27 @@ describe('App required Google setup', () => {
     expect(button(settings).disabled).toBe(false);
   });
 
+  it('asks for the missing Calendar after Drive confirmation and again on cold start', async () => {
+    harness.authorization = { ...harness.authorization, hasDrive: true };
+    driveState = makeDriveState('unconfigured');
+    const view = renderApp();
+    await settleLocalPointerRead();
+    expect(welcome()?.textContent).toContain('Choose your invoice folder');
+
+    const snapshot = driveSnapshot();
+    snapshot.config.config = harness.config;
+    driveState = makeDriveState('ready', { snapshot });
+    view.rerender();
+    expect(welcome()?.textContent).toContain('Choose your teaching calendar');
+    await click(button('Set up later'));
+    expect(welcome()).toBeNull();
+
+    await unmountApps();
+    renderApp();
+    await settleLocalPointerRead();
+    expect(welcome()?.textContent).toContain('Choose your teaching calendar');
+  });
+
   it('dismisses for the session across layout changes without building invoice sources', async () => {
     const view = renderApp();
     await settleLocalPointerRead();
@@ -301,6 +287,7 @@ describe('App required Google setup', () => {
     const view = renderDriveStepApp();
     await settleLocalPointerRead();
     expect(text()).toContain('Rates content');
+    expect(welcome()?.textContent).toContain('Choose your invoice folder');
 
     driveState = readyDriveState;
     view.rerender();
@@ -336,14 +323,7 @@ describe('App required Google setup', () => {
     await settleLocalPointerRead();
     const wizardHistoryState = window.history.state;
 
-    await click(button('Pick Drive folder…'));
-    expect(await screen.findByRole('dialog', { name: 'Choose Drive invoice folder' })).toBeTruthy();
-    await click(button('Create / Select folder…'));
-    await click(await screen.findByRole('button', { name: 'My Drive' }));
-    await click(await screen.findByRole('button', { name: 'Invoice Root' }));
-    await click(button('Use this folder'));
-    expect(await screen.findByText('0 recognized invoices')).toBeTruthy();
-    await click(button('Activate for all devices'));
+    await activateCandidate();
     await waitFor(() => expect(resolveRoot).toHaveBeenCalledOnce());
 
     driveState = { ...driveState, status: 'loading', snapshot: null };
@@ -366,10 +346,7 @@ describe('App required Google setup', () => {
     driveState = { ...readyDriveState, resolveRoot };
     view.rerender();
     await act(async () => {
-      activation.resolve({
-        stagedRoot: candidateRoot,
-        config: { file: { parents: [candidateRoot.root.folderId] } },
-      } as DriveStoreSnapshot);
+      activation.resolve(candidateSnapshot);
       await activation.promise;
       await Promise.resolve();
     });

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { AuthorizationRequiredError } from '../../src/lib/google/mobile-authorization.js';
 import type { CurrentInvoiceSource } from '../../src/lib/drive/invoiceCatalog.js';
 import type { DriveStoreSnapshot } from '../../src/lib/drive/invoiceStore.js';
+import { generateInvoice } from '../../src/lib/invoice/generator.js';
 import {
   button,
   click,
@@ -13,14 +14,12 @@ import {
   unmountApps,
 } from '../helpers/app-harness.js';
 import { deferred } from '../helpers/deferred.js';
+import { config, currentClass, driveSnapshot } from '../helpers/invoice-fixtures.js';
 
 // Real useDriveInvoices + DriveInvoiceStore; only token access and store I/O are stubbed.
 const getAccessToken = vi.fn(async () => {
   throw new AuthorizationRequiredError('Drive access needs user action');
 });
-let publishReadySnapshot = false;
-let publishUnconfiguredSnapshot = false;
-let refreshOverride: (() => Promise<DriveStoreSnapshot>) | null = null;
 
 vi.mock('../../src/lib/gmail/auth.js', () => ({
   getAccessToken,
@@ -42,68 +41,43 @@ const { waitFor } = await import('@testing-library/react');
 const { DriveInvoiceStore, DriveStoreError } = await import('../../src/lib/drive/invoiceStore.js');
 const { default: App } = await import('../../src/App.js');
 
-const config = { ...harness.config, calendarId: 'calendar-a' };
-const source = {
-  key: { studioSlug: 'studio-a', monthKey: '2026-08' },
-  studioName: 'Studio A',
-  classes: [],
+const source: CurrentInvoiceSource = {
+  key: { studioSlug: 'yoga', monthKey: '2026-07' },
+  studioName: 'Yoga',
+  classes: [currentClass],
+  invoice: generateInvoice('Yoga', [currentClass], config.studios.Yoga, {
+    from: '2026-07-01',
+    to: '2026-07-31',
+  }).invoice,
   config,
   fingerprint: { sourceSha256: 'source-a', calendarSha256: 'calendar-a' },
-} as unknown as CurrentInvoiceSource;
-const readySnapshot = {
-  config: { file: { id: 'config-file', parents: ['root-a'] }, config },
-  stagedRoot: { root: { folderId: 'root-a', driveId: null, folderName: 'Lotus invoices' } },
-  scan: { entries: [], warnings: [], blockingConflicts: [] },
-} as unknown as DriveStoreSnapshot;
+};
+const readySnapshot = driveSnapshot();
 
 const store = DriveInvoiceStore.prototype;
-const real = {
-  loadConfigByFileId: store.loadConfigByFileId,
-  loadInvoicesForConfig: store.loadInvoicesForConfig,
-  refresh: store.refresh,
-  rescanInvoices: store.rescanInvoices,
-};
-const loadConfigByFileId = vi.spyOn(store, 'loadConfigByFileId').mockImplementation(function (id) {
-  if (publishReadySnapshot || publishUnconfiguredSnapshot) {
-    return Promise.resolve(readySnapshot.config);
-  }
-  return real.loadConfigByFileId.call(this, id);
-});
-const loadInvoicesForConfig = vi
-  .spyOn(store, 'loadInvoicesForConfig')
-  .mockImplementation(function (configSnapshot, sources) {
-    if (publishReadySnapshot) return Promise.resolve(readySnapshot);
-    if (publishUnconfiguredSnapshot) return Promise.resolve(null as never);
-    return real.loadInvoicesForConfig.call(this, configSnapshot, sources);
-  });
-function refreshImpl(fallback: typeof real.refresh) {
-  return function (this: InstanceType<typeof DriveInvoiceStore>, sources: CurrentInvoiceSource[]) {
-    if (refreshOverride !== null) return refreshOverride();
-    if (publishReadySnapshot) return Promise.resolve(readySnapshot);
-    return fallback.call(this, sources);
-  };
+
+function mockReadyDrive() {
+  vi.spyOn(store, 'loadConfigByFileId').mockResolvedValue(readySnapshot.config);
+  vi.spyOn(store, 'loadInvoicesForConfig').mockResolvedValue(readySnapshot);
+  vi.spyOn(store, 'refresh').mockResolvedValue(readySnapshot);
+  vi.spyOn(store, 'rescanInvoices').mockResolvedValue(readySnapshot);
 }
-const storeRefresh = vi.spyOn(store, 'refresh').mockImplementation(refreshImpl(real.refresh));
-const rescanInvoices = vi
-  .spyOn(store, 'rescanInvoices')
-  .mockImplementation(refreshImpl(real.rescanInvoices));
-const spies = [loadConfigByFileId, loadInvoicesForConfig, storeRefresh, rescanInvoices];
 
 const renderApp = () => render(App);
 
 /** Ready App whose first full-source rescan stays pending until the test settles it. */
 function renderWithPendingRescan() {
   const fullSourceRefresh = deferred<DriveStoreSnapshot>();
-  publishReadySnapshot = true;
-  refreshOverride = () => fullSourceRefresh.promise;
+  mockReadyDrive();
+  vi.mocked(store.rescanInvoices).mockReturnValueOnce(fullSourceRefresh.promise);
   harness.authorization = { ...harness.authorization, hasDrive: true, authorizationIncarnation: 1 };
   return { ...renderApp(), fullSourceRefresh };
 }
 
 function expectSingleSourceBuildAndLoad() {
   expect(harness.buildCurrentInvoiceSources).toHaveBeenCalledOnce();
-  expect(loadConfigByFileId).toHaveBeenCalledOnce();
-  expect(loadInvoicesForConfig).toHaveBeenCalledOnce();
+  expect(store.loadConfigByFileId).toHaveBeenCalledOnce();
+  expect(store.loadInvoicesForConfig).toHaveBeenCalledOnce();
 }
 
 beforeEach(() => {
@@ -111,7 +85,7 @@ beforeEach(() => {
   harness.config = config;
   harness.invoke.mockImplementation(async (command: string) =>
     command === 'read_drive_config_pointer'
-      ? JSON.stringify({ version: 1, configFileId: 'config-file' })
+      ? JSON.stringify({ version: 1, configFileId: readySnapshot.config.file.id })
       : null
   );
   harness.buildCurrentInvoiceSources.mockResolvedValue({ sources: [source], issues: [] });
@@ -121,20 +95,14 @@ afterEach(async () => {
   await unmountApps();
   await new Promise((resolve) => setTimeout(resolve, 0));
   getAccessToken.mockClear();
-  for (const spy of spies) spy.mockClear();
-  publishReadySnapshot = false;
-  publishUnconfiguredSnapshot = false;
-  refreshOverride = null;
+  vi.restoreAllMocks();
 });
 
-afterAll(() => {
-  for (const spy of spies) spy.mockRestore();
-  restoreEnvironment();
-});
+afterAll(restoreEnvironment);
 
 describe('App Drive setup with the real Drive hook', () => {
   it('can reopen dismissed Calendar editing authorization from Settings', async () => {
-    publishReadySnapshot = true;
+    mockReadyDrive();
     harness.authorization = {
       ...harness.authorization,
       hasDrive: true,
@@ -173,7 +141,7 @@ describe('App Drive setup with the real Drive hook', () => {
     expect(getAccessToken).toHaveBeenCalledWith({ requireDrive: true, interactive: false });
     expect(button('Invoices').disabled).toBe(true);
 
-    publishReadySnapshot = true;
+    mockReadyDrive();
     harness.authorization = { ...harness.authorization, authorizationIncarnation: 2 };
     rerender();
     await waitFor(() => expect(button('Invoices').disabled).toBe(false));
@@ -186,8 +154,8 @@ describe('App Drive setup with the real Drive hook', () => {
   it('keeps the built source context while a slow full-source refresh is pending', async () => {
     const { container, rerender, fullSourceRefresh } = renderWithPendingRescan();
 
-    await waitFor(() => expect(rescanInvoices).toHaveBeenCalledOnce());
-    expect(rescanInvoices.mock.calls[0][0][0].fingerprint.sourceSha256).toBe('source-a');
+    await waitFor(() => expect(store.rescanInvoices).toHaveBeenCalledOnce());
+    expect(store.rescanInvoices).toHaveBeenCalledWith([source]);
     expect(container.textContent).toContain('Calendar content');
     expect(button('Invoices').disabled).toBe(false);
 
@@ -198,13 +166,13 @@ describe('App Drive setup with the real Drive hook', () => {
     });
     await waitFor(() => expect(button('Invoices').disabled).toBe(false));
     expectSingleSourceBuildAndLoad();
-    expect(storeRefresh).not.toHaveBeenCalled();
+    expect(store.refresh).not.toHaveBeenCalled();
   });
 
   it('keeps setup unlocked and retryable after a transient full-source error', async () => {
     const { container, rerender, fullSourceRefresh } = renderWithPendingRescan();
 
-    await waitFor(() => expect(rescanInvoices).toHaveBeenCalledOnce());
+    await waitFor(() => expect(store.rescanInvoices).toHaveBeenCalledOnce());
     await click(button('Rates & Config'));
     act(() => {
       fullSourceRefresh.reject(
@@ -216,35 +184,32 @@ describe('App Drive setup with the real Drive hook', () => {
     );
     expect(button('Invoices').disabled).toBe(false);
     rerender();
-    expect(storeRefresh).not.toHaveBeenCalled();
+    expect(store.refresh).not.toHaveBeenCalled();
 
-    refreshOverride = () => Promise.resolve(readySnapshot);
     await click(button('Retry Google Drive'));
     await waitFor(() =>
       expect(container.textContent).not.toContain('Google Drive is temporarily unavailable')
     );
-    expect(storeRefresh).toHaveBeenCalledOnce();
-    expect(storeRefresh.mock.calls[0][0][0].fingerprint.sourceSha256).toBe('source-a');
+    expect(store.refresh).toHaveBeenCalledOnce();
+    expect(store.refresh).toHaveBeenCalledWith([source]);
     expect(button('Invoices').disabled).toBe(false);
     rerender();
     expectSingleSourceBuildAndLoad();
-    expect(rescanInvoices).toHaveBeenCalledOnce();
+    expect(store.rescanInvoices).toHaveBeenCalledOnce();
   });
 
   it('clears retained setup evidence after a conclusive source refresh error', async () => {
     const { container, fullSourceRefresh } = renderWithPendingRescan();
 
-    await waitFor(() => expect(rescanInvoices).toHaveBeenCalledOnce());
-    publishReadySnapshot = false;
-    publishUnconfiguredSnapshot = true;
-    refreshOverride = null;
-    act(() => {
-      fullSourceRefresh.reject(new DriveStoreError('unconfigured', 'Drive root removed', false));
-    });
+    await waitFor(() => expect(store.rescanInvoices).toHaveBeenCalledOnce());
+    const removed = new DriveStoreError('unconfigured', 'Drive root removed', false);
+    vi.mocked(store.loadInvoicesForConfig).mockRejectedValue(removed);
+    vi.spyOn(store, 'discoverRecovery').mockResolvedValue({ candidates: [], issues: [] });
+    act(() => fullSourceRefresh.reject(removed));
 
     await waitFor(() => expect(button('Pick Drive folder…').disabled).toBe(false));
     expect(button('Invoices').disabled).toBe(true);
-    await waitFor(() => expect(loadConfigByFileId).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(store.loadConfigByFileId).toHaveBeenCalledTimes(2));
     expect(container.textContent).toContain('Choose your invoice folder');
   });
 });

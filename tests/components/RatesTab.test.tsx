@@ -2,10 +2,9 @@ import React from 'react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { appConfig, studio, teacher } from '../helpers/config-fixtures.js';
 import { installReactTestEnvironment } from '../helpers/react-test-env.js';
+import { calendarController, driveController } from '../helpers/setup-fixtures.js';
 import type { AppConfig } from '../../src/lib/types.js';
 import type { AppLayout } from '../../src/hooks/useCompactLayout.js';
-import type { CalendarPickerController } from '../../src/hooks/useCalendarPicker.js';
-import type { DriveFolderController } from '../../src/hooks/useDriveFolderController.js';
 
 (globalThis as unknown as { __APP_VERSION__: string }).__APP_VERSION__ = 'test';
 (globalThis as unknown as { __APP_IS_OFFICIAL__: boolean }).__APP_IS_OFFICIAL__ = false;
@@ -40,37 +39,6 @@ const config: AppConfig = appConfig({
   },
 });
 
-function calendarPicker(overrides: Partial<CalendarPickerController> = {}) {
-  return {
-    calendars: [{ id: opaqueCalendarId, summary: 'Classes', accessRole: 'owner' }],
-    listOpen: false,
-    loading: false,
-    saving: false,
-    error: null,
-    selectedName: 'Classes',
-    openList: vi.fn(async () => undefined),
-    select: vi.fn(async () => undefined),
-    closeList: vi.fn(),
-    ...overrides,
-  } as CalendarPickerController;
-}
-
-const driveFolder = {
-  dialogOpen: false,
-  opening: false,
-  error: null,
-  openDialog: vi.fn(async () => undefined),
-  closeDialog: vi.fn(),
-  scanCandidate: vi.fn(async () => ({
-    entries: [],
-    warnings: [],
-    blockingConflicts: [],
-    maxSequenceByYear: {},
-  })),
-  confirmRoot: vi.fn(async () => undefined),
-  retry: vi.fn(async () => undefined),
-} as unknown as DriveFolderController;
-
 function renderRates(
   layout: AppLayout,
   overrides: Partial<React.ComponentProps<typeof RatesTab>> = {}
@@ -79,9 +47,13 @@ function renderRates(
     <RatesTab
       layout={layout}
       config={config}
-      calendarPicker={calendarPicker()}
+      calendarPicker={calendarController({
+        calendars: [{ id: opaqueCalendarId, summary: 'Classes', accessRole: 'owner' }],
+        selectedName: 'Classes',
+        connectionStatus: 'accessible',
+      })}
       drive={{ status: 'unconfigured', snapshot: null, error: null, operationKey: null }}
-      driveFolder={driveFolder}
+      driveFolder={driveController()}
       isDirty
       saveError={null}
       onUpdate={vi.fn()}
@@ -163,7 +135,7 @@ describe('RatesTab', () => {
     const openList = vi.fn(async () => undefined);
     renderRates('mobile', {
       config: { ...config, calendarId: undefined },
-      calendarPicker: calendarPicker({ calendars: null, openList }),
+      calendarPicker: calendarController({ openList }),
     });
 
     await act(async () => {

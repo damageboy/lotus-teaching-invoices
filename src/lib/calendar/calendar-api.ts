@@ -41,11 +41,6 @@ function mapCalendarListEntries(items: unknown): CalendarListEntry[] {
   });
 }
 
-/** Pure mapper: extracts id, summary, and a validated role from a calendarList API response. */
-export function mapCalendarListResponse(data: any): CalendarListEntry[] {
-  return mapCalendarListEntries(data?.items);
-}
-
 /** Fetches the list of calendars visible to the authenticated user. */
 export async function listCalendars(
   dependencies: CalendarListDependencies = calendarListDependencies,

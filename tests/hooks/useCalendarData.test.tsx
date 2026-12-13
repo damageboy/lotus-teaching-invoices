@@ -17,7 +17,7 @@ vi.mock('../../src/lib/logger', () => ({
 
 const restoreDom = installReactTestEnvironment();
 const { act, cleanup, renderHook, waitFor } = await import('@testing-library/react');
-const cacheMocks = await import('../../src/lib/calendar/cache.js');
+const cacheMocks = vi.mocked(await import('../../src/lib/calendar/cache.js'));
 const { useCalendarData } = await import('../../src/hooks/useCalendarData.js');
 
 function config(calendarId?: string, studioNames: string[] = ['Studio']): AppConfig {

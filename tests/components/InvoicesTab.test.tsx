@@ -11,6 +11,7 @@ import {
   props,
 } from '../helpers/invoice-fixtures.js';
 import type { DriveInvoiceEntry } from '../../src/lib/drive/invoiceCatalog.js';
+import { DriveStoreError } from '../../src/lib/drive/invoiceStore.js';
 
 const restoreEnvironment = installReactTestEnvironment();
 const { render, cleanup, fireEvent, screen, waitFor } = await import('@testing-library/react');
@@ -35,7 +36,7 @@ const layouts = ['desktop', 'mobile'] as const;
 const invoiceItemSelector = { desktop: 'tbody tr', mobile: 'article' } as const;
 
 function renderTab(overrides: Overrides = {}) {
-  return render(<InvoicesTab {...(props(overrides) as any)} />);
+  return render(<InvoicesTab {...props(overrides)} />);
 }
 
 function expectReadActions(openEnabled: boolean, draftEnabled = openEnabled) {
@@ -69,7 +70,7 @@ describe('Drive-backed InvoicesTab', () => {
         expect(screen.getByText('€50.00')).toBeTruthy();
         expect(
           layout === 'desktop'
-            ? screen.getByRole('cell', { name: '1', exact: true })
+            ? screen.getByRole('cell', { name: '1' })
             : screen.getByText('1 class')
         ).toBeTruthy();
       };
@@ -191,7 +192,9 @@ describe('Drive-backed InvoicesTab', () => {
       const deps = dependencies();
       renderTab({ layout, drive, dependencies: deps });
 
-      expect(bodyText()).toContain('12/2026');
+      const item = button('Open PDF').closest(invoiceItemSelector[layout]);
+      expect(item?.textContent).toContain('12/2026');
+      expect(item?.textContent).toContain('Finalized');
       await click(button('Open PDF'));
       await waitFor(() =>
         expect(deps.openPdfBytes).toHaveBeenCalledWith(finalized.filename, bytes)
@@ -232,7 +235,6 @@ describe('Drive-backed InvoicesTab', () => {
   it.each([
     ['duplicate', 'Multiple Drive files map to yoga 2026-07'],
     ['corrupt', 'PDF checksum does not match'],
-    ['permission', 'Drive invoice cannot be downloaded'],
   ] as const)('blocks %s rows with the exact Drive reason', (state, reason) => {
     renderTab({ drive: driveState('ready', { entries: [entry(state, { message: reason })] }) });
 
@@ -240,16 +242,35 @@ describe('Drive-backed InvoicesTab', () => {
     expectReadActions(false);
   });
 
-  it.each([
-    ['offline', 'Google Drive is offline'],
-    ['blocked', 'Google Drive content changed; refresh before retrying'],
-  ] as const)('blocks persistent actions while globally %s', (status, reason) => {
-    const drive = driveState(status, {
-      error: { message: reason, code: status === 'offline' ? 'offline' : 'conflict' } as never,
-    });
-    renderTab({ drive });
+  it.each(layouts)('keeps permission errors local and Drive conflicts global on %s', (layout) => {
+    const message = 'Cannot download Drive PDF';
+    const drive = driveState('ready', { entries: [entry('permission', { message })] });
+    const view = renderTab({ layout, drive });
+    expectReadActions(false);
 
-    expect(bodyText()).toContain(reason);
+    const conflict = 'Another device changed this invoice';
+    const error = new DriveStoreError('conflict', conflict, false);
+    view.rerender(<InvoicesTab {...props({ layout, drive: { ...drive, error } })} />);
+    const item = button('Open PDF').closest(invoiceItemSelector[layout]);
+    expect(item?.textContent).toContain(message);
+    expect(screen.getByText(conflict).closest(invoiceItemSelector[layout])).toBeNull();
+    expectReadActions(false);
+  });
+
+  it.each([
+    ['offline', new DriveStoreError('offline', 'Google Drive is offline', true)],
+    [
+      'blocked',
+      new DriveStoreError(
+        'conflict',
+        'Google Drive content changed; refresh before retrying',
+        false
+      ),
+    ],
+  ] as const)('blocks persistent actions while globally %s', (status, error) => {
+    renderTab({ drive: driveState(status, { error }) });
+
+    expect(bodyText()).toContain(error.message);
     expect(button('Finalize PDF').disabled).toBe(true);
     expect(button('Preview PDF').disabled).toBe(false);
   });
@@ -319,7 +340,7 @@ describe('Drive-backed InvoicesTab', () => {
       expect(bodyText()).not.toContain(warning);
       expect(bodyText()).toContain(conflict);
       expect(button('Finalize PDF').disabled).toBe(true);
-      act(() => view.rerender(<InvoicesTab {...(props({ layout, drive }) as any)} />));
+      act(() => view.rerender(<InvoicesTab {...props({ layout, drive })} />));
       for (const text of [warning, conflict]) {
         expect(messages.filter((message) => message.includes(text))).toHaveLength(1);
       }

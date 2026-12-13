@@ -68,12 +68,13 @@ function dependencies(overrides: Record<string, unknown> = {}) {
 }
 
 describe('createTauriDriveApi', () => {
-  it('invokes list and read commands with the exact Task 3 wire shape', async () => {
+  it('preserves list and read command shapes, including null list and quoted file ETags', async () => {
+    const listedFile: DriveFileRecord = { ...FILE, etag: null };
     const invoke = vi
       .fn()
       .mockResolvedValueOnce({ items: [{ id: 'drive-1', name: 'Shared' }], nextPageToken: null })
-      .mockResolvedValueOnce({ items: [FILE], nextPageToken: 'page-2' })
-      .mockResolvedValueOnce(FILE)
+      .mockResolvedValueOnce({ items: [{ ...listedFile }], nextPageToken: 'page-2' })
+      .mockResolvedValueOnce({ ...FILE })
       .mockResolvedValueOnce({ file: FILE, bytes: [0, 127, 255] })
       .mockResolvedValueOnce(['generated-1', 'generated-2']);
     const api = createTauriDriveApi(dependencies({ invoke }));
@@ -85,7 +86,7 @@ describe('createTauriDriveApi', () => {
       }
     );
     await expect(api.listFiles(listRequest())).resolves.toEqual({
-      items: [FILE],
+      items: [listedFile],
       nextPageToken: 'page-2',
     });
     await expect(api.getFile({ fileId: 'file-1', supportsAllDrives: true })).resolves.toEqual(FILE);
@@ -209,26 +210,23 @@ describe('createTauriDriveApi', () => {
   });
 
   it.each([
-    [
-      'a precondition conflict',
-      { code: 'conflict', status: 412, message: 'changed', retryable: false, fileId: 'file-1' },
-      new DriveError('conflict', 'changed', false, 412, 'file-1'),
-    ],
-    [
-      'a retryable server error',
-      { code: 'server', status: 503, message: 'unavailable', retryable: true },
-      new DriveError('server', 'unavailable', true, 503),
-    ],
-    [
-      'an error with null optional fields',
-      { code: 'permission', status: null, message: 'forbidden', retryable: false, fileId: null },
-      new DriveError('permission', 'forbidden', false),
-    ],
-  ])('preserves %s from Rust without retrying', async (_label, rustError, expected) => {
-    const invoke = vi.fn().mockRejectedValue(rustError);
+    { code: 'conflict', status: 412, message: 'changed', retryable: false, fileId: 'file-1' },
+    { code: 'server', status: 503, message: 'unavailable', retryable: true },
+    { code: 'rateLimited', status: 429, message: 'slow down', retryable: true, fileId: 'file-1' },
+    { code: 'permission', status: null, message: 'forbidden', retryable: false, fileId: null },
+  ])('preserves $code details from Rust without retrying', async (rustError) => {
+    const invoke = vi.fn().mockRejectedValue({ ...rustError });
     const api = createTauriDriveApi(dependencies({ invoke }));
 
-    await expect(api.updateFile(updateRequest())).rejects.toEqual(expected);
+    const update = api.updateFile(updateRequest());
+    await expect(update).rejects.toBeInstanceOf(DriveError);
+    await expect(update).rejects.toBeInstanceOf(Error);
+    await expect(update).rejects.toMatchObject({
+      name: 'DriveError',
+      ...rustError,
+      status: rustError.status ?? undefined,
+      fileId: rustError.fileId ?? undefined,
+    });
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 

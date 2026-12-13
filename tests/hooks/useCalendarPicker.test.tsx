@@ -78,7 +78,7 @@ describe('useCalendarPicker', () => {
     dependencies.listCalendars.mockResolvedValueOnce([
       { id: 'calendar-a', summary: 'Current Name', accessRole: 'writer' },
     ]);
-    const saveConfig = vi.fn(async () => undefined);
+    const saveConfig = vi.fn<UseCalendarPickerOptions['saveConfig']>().mockResolvedValue(undefined);
     const stale = configured({ calendarName: 'Old Name', calendarAccessRole: 'owner' });
     const view = renderPicker({ config: stale, saveConfig, validationEnabled: true });
 
@@ -185,7 +185,7 @@ describe('useCalendarPicker', () => {
   });
 
   it('removes a previously persisted access role when the selected entry has none', async () => {
-    const saveConfig = vi.fn(async () => undefined);
+    const saveConfig = vi.fn<UseCalendarPickerOptions['saveConfig']>().mockResolvedValue(undefined);
     const view = renderPicker({
       config: { ...unconfiguredConfig, calendarAccessRole: 'owner' },
       saveConfig,

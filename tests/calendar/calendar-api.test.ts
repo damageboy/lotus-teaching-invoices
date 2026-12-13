@@ -1,64 +1,42 @@
 import { describe, it, expect, vi } from 'vitest';
-import { listCalendars, mapCalendarListResponse } from '../../src/lib/calendar/calendar-api.js';
-
-const item = (accessRole?: string) => ({ id: 'calendar-1', summary: 'Calendar', accessRole });
-
-describe('mapCalendarListResponse', () => {
-  it('extracts id, summary, and access role from items array', () => {
-    expect(
-      mapCalendarListResponse({
-        kind: 'calendar#calendarList',
-        items: [{ ...item('owner'), other: 'ignored' }],
-      })
-    ).toEqual([item('owner')]);
-  });
-
-  it.each(['owner', 'writer', 'reader', 'freeBusyReader'] as const)(
-    'retains the exact %s access role',
-    (accessRole) => {
-      expect(mapCalendarListResponse({ items: [item(accessRole)] })).toEqual([item(accessRole)]);
-    }
-  );
-
-  it.each([['futureRole'], [undefined]])(
-    'drops an unsupported or missing access role: %s',
-    (accessRole) => {
-      expect(mapCalendarListResponse({ items: [item(accessRole)] })).toStrictEqual([
-        { id: 'calendar-1', summary: 'Calendar' },
-      ]);
-    }
-  );
-
-  it.each([{ items: [] }, {}])('returns empty array for %j', (data) => {
-    expect(mapCalendarListResponse(data)).toEqual([]);
-  });
-});
+import { listCalendars } from '../../src/lib/calendar/calendar-api.js';
 
 describe('listCalendars', () => {
   it.each([
     [undefined, false],
     [{ interactive: true }, true],
   ])(
-    'routes CalendarList reads through the Rust command (options %j)',
+    'requests calendars from Rust and keeps only known roles and fields (options %j)',
     async (options, interactive) => {
-      const calendars = [{ id: 'calendar-1', summary: 'Teaching Calendar', accessRole: 'writer' }];
+      const calendars = ['owner', 'writer', 'reader', 'freeBusyReader'].map((accessRole) => ({
+        id: `cal-${accessRole}`,
+        summary: `Calendar ${accessRole}`,
+        accessRole,
+      }));
       const getAccessToken = vi.fn(async () => 'access-token');
-      const invoke = vi.fn(async (command: string): Promise<any> => {
-        if (command === 'list_calendars') return calendars;
-        throw new Error(`Unexpected command: ${command}`);
-      });
+      const invoke = vi
+        .fn()
+        .mockResolvedValue([
+          ...calendars.map((calendar) => ({ ...calendar, other: 'ignored' })),
+          { id: 'unknown', summary: 'Unknown role', accessRole: 'futureRole' },
+          { id: 'missing', summary: 'Missing role' },
+        ]);
 
-      await expect(listCalendars({ getAccessToken, invoke }, options)).resolves.toEqual(calendars);
-      expect(getAccessToken).toHaveBeenCalledWith({ interactive });
-      expect(invoke).toHaveBeenCalledWith('list_calendars', { accessToken: 'access-token' });
+      await expect(listCalendars({ getAccessToken, invoke }, options)).resolves.toStrictEqual([
+        ...calendars,
+        { id: 'unknown', summary: 'Unknown role' },
+        { id: 'missing', summary: 'Missing role' },
+      ]);
+      expect(getAccessToken.mock.calls).toEqual([[{ interactive }]]);
+      expect(invoke.mock.calls).toEqual([['list_calendars', { accessToken: 'access-token' }]]);
     }
   );
 
-  it('runtime-validates roles returned by the Rust command', async () => {
-    const invoke = vi.fn().mockResolvedValue([item('futureRole')]);
+  it('returns an empty list when Rust returns no calendars', async () => {
+    const invoke = vi.fn().mockResolvedValue([]);
 
     await expect(
       listCalendars({ getAccessToken: async () => 'access-token', invoke })
-    ).resolves.toStrictEqual([{ id: 'calendar-1', summary: 'Calendar' }]);
+    ).resolves.toEqual([]);
   });
 });

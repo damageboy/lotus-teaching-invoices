@@ -1,10 +1,11 @@
 import React from 'react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { SetupWizardProps } from '../../src/components/setup/SetupWizard.js';
-import type { CalendarPickerController } from '../../src/hooks/useCalendarPicker.js';
-import type { DriveFolderController } from '../../src/hooks/useDriveFolderController.js';
 import { DriveStoreError } from '../../src/lib/drive/invoiceStore.js';
+import { memoryFolder } from '../drive/memoryDriveApi.js';
+import { driveState } from '../helpers/invoice-fixtures.js';
 import { installReactTestEnvironment } from '../helpers/react-test-env.js';
+import { calendarController, driveController } from '../helpers/setup-fixtures.js';
 
 const restoreDom = installReactTestEnvironment();
 afterAll(() => restoreDom());
@@ -17,75 +18,19 @@ afterEach(() => {
   window.history.replaceState(null, '');
 });
 
-function calendarController(
-  overrides: Partial<CalendarPickerController> = {}
-): CalendarPickerController {
-  return {
-    calendars: null,
-    listOpen: false,
-    loading: false,
-    saving: false,
-    error: null,
-    selectedName: 'Not configured',
-    connectionStatus: 'missing',
-    openList: vi.fn(async () => undefined),
-    select: vi.fn(async () => undefined),
-    closeList: vi.fn(),
-    retryValidation: vi.fn(async () => undefined),
-    ...overrides,
-  };
-}
-
-function driveController(overrides: Partial<DriveFolderController> = {}): DriveFolderController {
-  return {
-    dialogOpen: false,
-    opening: false,
-    error: null,
-    pendingNewRoot: null,
-    openDialog: vi.fn(async () => undefined),
-    closeDialog: vi.fn(),
-    scanCandidate: vi.fn(async () => ({
-      entries: [],
-      warnings: [],
-      blockingConflicts: [],
-      maxSequenceByYear: {},
-    })),
-    confirmRoot: vi.fn(async () => undefined),
-    completePendingNewRoot: vi.fn(async () => undefined),
-    clearPendingNewRoot: vi.fn(),
-    retry: vi.fn(async () => undefined),
-    ...overrides,
-  };
-}
-
-type DriveProp = SetupWizardProps['drive'];
-type Recovery = NonNullable<DriveProp['recovery']>;
-
-function drive(overrides: Partial<DriveProp> = {}): DriveProp {
-  return {
-    status: 'unconfigured',
-    error: null,
-    operationKey: null,
-    recovery: null,
-    confirmRecoveryCandidate: vi.fn(async () => ({}) as never),
-    ...overrides,
-  };
-}
-
 function recovery(
   ...candidates: Array<[fileId: string, folderName: string, calendarName: string]>
-) {
+): NonNullable<SetupWizardProps['drive']['recovery']> {
   return {
     candidates: candidates.map(([fileId, folderName, calendarName]) => ({
       fileId,
-      kind: 'configured' as const,
       root: { folderId: fileId, driveId: null, folderName },
-      rootFile: {} as never,
+      rootFile: memoryFolder(fileId, folderName, ['root']),
       calendarName,
     })),
     issues: [],
     previousPointerRaw: null,
-  } satisfies Recovery;
+  };
 }
 
 function props(overrides: Partial<SetupWizardProps> = {}): SetupWizardProps {
@@ -94,7 +39,7 @@ function props(overrides: Partial<SetupWizardProps> = {}): SetupWizardProps {
     layout: 'desktop',
     step: 'calendar',
     calendarPicker: calendarController(),
-    drive: drive(),
+    drive: driveState('unconfigured'),
     driveFolder: driveController(),
     onDismiss: vi.fn(),
     ...overrides,
@@ -137,8 +82,7 @@ describe('SetupWizard', () => {
   });
 
   it('requires confirmation for one discovered configuration', () => {
-    const driveProp = drive({
-      status: 'confirmationRequired',
+    const driveProp = driveState('confirmationRequired', {
       recovery: recovery(['config-1', 'LotusInvoices', 'Teaching']),
     });
     render(<SetupWizard {...props({ step: 'drive', drive: driveProp })} />);
@@ -150,8 +94,7 @@ describe('SetupWizard', () => {
   });
 
   it('shows every discovered configuration and another-folder action', () => {
-    const driveProp = drive({
-      status: 'confirmationRequired',
+    const driveProp = driveState('confirmationRequired', {
       recovery: recovery(['config-a', 'Alpha', 'Calendar A'], ['config-b', 'Beta', 'Calendar B']),
     });
     render(<SetupWizard {...props({ step: 'drive', drive: driveProp })} />);
@@ -206,8 +149,7 @@ describe('SetupWizard', () => {
       <SetupWizard
         {...props({
           step: 'drive',
-          drive: drive({
-            status: 'offline',
+          drive: driveState('offline', {
             error: new DriveStoreError('offline', 'Drive unavailable', true),
           }),
           driveFolder: driveController({ opening: true }),
