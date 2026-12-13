@@ -426,15 +426,19 @@ describe('DriveInvoiceStore finalization', () => {
   it('allocates a new number after a conditional write conflict', async () => {
     const api = new MemoryDriveApi(configuredDrive(), { generatedIds: ['generated-1'] });
     const originalUpdate = api.updateFile.bind(api);
-    vi.spyOn(api, 'updateFile').mockImplementationOnce(async (request) => {
-      await originalUpdate(request);
-      throw new DriveError('conflict', 'stale ETag', false, 412, request.fileId);
-    });
+    const conflict = new DriveError('conflict', 'stale ETag', false, 412, CONFIG_ID);
+    vi.spyOn(api, 'updateFile')
+      .mockImplementationOnce(async (request) => {
+        await originalUpdate(request);
+        throw conflict;
+      })
+      .mockRejectedValueOnce(conflict);
     const store = await loadedStore(api);
 
     const result = await store.finalize(finalizationInput());
 
     expect(result.entry.invoiceNumber).toBe('10/2026');
+    expect(result.entry.file.id).toBe('generated-1');
     expect(result.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 10 });
   });
 
@@ -455,7 +459,7 @@ describe('DriveInvoiceStore finalization', () => {
   it.each(['render', 'upload'] as const)(
     'does not reuse the reserved number when %s fails',
     async (failure) => {
-      const api = new MemoryDriveApi(configuredDrive());
+      const api = new MemoryDriveApi(configuredDrive(), { generatedIds: ['reserved-pdf'] });
       const render = vi.fn(async () => new Uint8Array(PDF_BYTES));
       if (failure === 'render') render.mockRejectedValueOnce(new Error('render failed'));
       else {
@@ -468,11 +472,60 @@ describe('DriveInvoiceStore finalization', () => {
       await expect(store.finalize(finalizationInput())).rejects.toThrow();
       expect(storedSequence(api)).toEqual({ '2026': 9 });
 
-      const retried = await store.finalize(finalizationInput());
+      const restarted = await loadedStore(api);
+      const retried = await restarted.finalize(finalizationInput());
       expect(retried.entry.invoiceNumber).toBe('10/2026');
+      if (failure === 'upload') expect(retried.entry.file.id).toBe('reserved-pdf');
       expect(retried.snapshot.config.config.invoiceSequenceByYear).toEqual({ '2026': 10 });
     }
   );
+
+  it('checks the reserved file ID when a lost create response leaves no listed PDF', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const store = await loadedStore(api);
+    const create = api.createFile.bind(api);
+    vi.spyOn(api, 'createFile').mockImplementationOnce(async (request) => {
+      const pdf = await create(request);
+      api.replaceFile({ ...api.file(pdf.id), parents: [ROOT_ID] });
+      throw new DriveError('offline', 'Response lost', true);
+    });
+
+    await expect(store.finalize(finalizationInput())).rejects.toMatchObject({ code: 'offline' });
+    await expect(store.finalize(finalizationInput())).rejects.toMatchObject({ code: 'conflict' });
+    expect(storedSequence(api)).toEqual({ '2026': 9 });
+  });
+
+  it('blocks a second device for the same studio and month while the first renders', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const rendering = deferred();
+    const resume = deferred();
+    const first = await loadedStore(
+      api,
+      vi.fn(async () => {
+        rendering.resolve();
+        await resume.promise;
+        return PDF_BYTES;
+      })
+    );
+    const render = vi.fn(async () => PDF_BYTES);
+    const second = await loadedStore(api, render);
+
+    const pending = first.finalize(finalizationInput());
+    await rendering.promise;
+    expect(storedSequence(api)).toEqual({ '2026': 9 });
+    const [a, b] = await Promise.allSettled([
+      pending,
+      second.finalize(finalizationInput()).finally(resume.resolve),
+    ]);
+
+    expect((await second.refresh([SOURCE])).scan.entries).toMatchObject([
+      { invoiceNumber: '9/2026', state: 'fresh' },
+    ]);
+    expect(a.status).toBe('fulfilled');
+    expect(b).toMatchObject({ status: 'rejected', reason: { code: 'conflict', retryable: true } });
+    expect(render).not.toHaveBeenCalled();
+    expect(storedSequence(api)).toEqual({ '2026': 9 });
+  });
 
   it('reserves distinct numbers when two devices finalize before either uploads', async () => {
     const api = new MemoryDriveApi(configuredDrive());
@@ -493,6 +546,56 @@ describe('DriveInvoiceStore finalization', () => {
     expect(results.map(({ entry }) => entry.invoiceNumber).sort()).toEqual(['10/2026', '9/2026']);
     expect(storedSequence(api)).toEqual({ '2026': 10 });
     expect(results.every(({ entry }) => entry.state === 'fresh')).toBe(true);
+  });
+
+  it('reuses the file ID after five minutes so a delayed create cannot add another PDF', async () => {
+    const api = new MemoryDriveApi(configuredDrive(), { generatedIds: ['reserved-pdf'] });
+    const first = await loadedStore(api);
+    const second = await loadedStore(api);
+    const uploading = deferred();
+    const resume = deferred();
+    const create = api.createFile.bind(api);
+    vi.spyOn(api, 'createFile').mockImplementationOnce(async (request) => {
+      uploading.resolve();
+      await resume.promise;
+      return create(request);
+    });
+
+    const delayed = first.finalize(finalizationInput());
+    await uploading.promise;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000);
+    const [a, b] = await Promise.allSettled([
+      delayed,
+      second.finalize(finalizationInput()).finally(resume.resolve),
+    ]);
+    clock.mockRestore();
+
+    expect((await second.refresh([SOURCE])).scan.entries).toMatchObject([
+      { file: { id: 'reserved-pdf' }, invoiceNumber: '10/2026', state: 'fresh' },
+    ]);
+    expect(a).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } });
+    expect(b.status).toBe('fulfilled');
+  });
+
+  it('releases a verified claim despite a cleanup conflict, preserving later settings', async () => {
+    const api = new MemoryDriveApi(configuredDrive());
+    const first = await loadedStore(api);
+    const second = await loadedStore(api);
+    const create = api.createFile.bind(api);
+    vi.spyOn(api, 'createFile').mockImplementationOnce(async (request) => {
+      const pdf = await create(request);
+      const snapshot = await second.refresh([SOURCE]);
+      await second.saveConfig(snapshot, { ...config(), calendarName: 'Edited' }, [SOURCE]);
+      vi.spyOn(api, 'updateFile').mockRejectedValueOnce(
+        new DriveError('conflict', 'stale', false, 412)
+      );
+      return pdf;
+    });
+
+    const result = await first.finalize(finalizationInput());
+    expect(result.entry.state).toBe('fresh');
+    expect(result.snapshot.config.config.calendarName).toBe('Edited');
+    expect((await second.refresh([SOURCE])).config.pendingInvoices).toBeUndefined();
   });
 
   it('accepts a later reservation before the first device verifies its config write', async () => {

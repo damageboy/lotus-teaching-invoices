@@ -1,7 +1,7 @@
 # Drive tests
 
-| File                     | Purpose                                                                                                                                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `configFile.test.ts`     | Verifies exact config lookup, explicit discovery, conditional writes and moves; no obsolete auto-selection path. See change: review-followup.                                                   |
-| `invoiceCatalog.test.ts` | Verifies classification, reused-number rejection and source-independent historical checksum validation. See change: review-followup, historical-pdf-import.                                     |
-| `invoiceStore.test.ts`   | Verifies allocation/config recovery; historical imports preserve bytes/counters, reject conflicts/permission loss, verify ambiguous writes. See change: review-followup, historical-pdf-import. |
+| File                     | Purpose                                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `configFile.test.ts`     | Verifies config lookup, discovery, conditional writes, reservation validation and preservation, move conflicts. See change: review-followup, invoice-key-reservation.          |
+| `invoiceCatalog.test.ts` | Verifies classification, reused-number rejection and source-independent historical checksum validation. See change: review-followup, historical-pdf-import.                    |
+| `invoiceStore.test.ts`   | Tests same-key exclusion, late uploads, cleanup, config recovery and historical import integrity. See change: review-followup, historical-pdf-import, invoice-key-reservation. |

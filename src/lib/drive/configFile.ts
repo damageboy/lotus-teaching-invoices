@@ -1,5 +1,10 @@
 import type { AppConfig } from '../types.js';
-import { parseConfigYaml, serializeConfigYaml, validateConfig } from '../config/schema.js';
+import {
+  parseConfigYaml,
+  serializeConfigYaml,
+  validateConfig,
+  type PendingInvoices,
+} from '../config/schema.js';
 import type { DriveApi } from './api.js';
 import {
   conflict,
@@ -19,6 +24,7 @@ const PAGE_SIZE = 100;
 export interface DriveConfigSnapshot {
   file: DriveFileRecord;
   config: AppConfig;
+  pendingInvoices?: PendingInvoices;
 }
 
 /** Normalize optional settings while excluding independently allocated counters. */
@@ -105,7 +111,8 @@ export class DriveConfigRepository {
     const downloaded = await this.api.downloadFile({ fileId, supportsAllDrives: true });
     const file = requireExactFile(downloaded.file, fileId);
     try {
-      return { file, config: parseConfigYaml(decodeUtf8(downloaded.bytes, fileId)) };
+      const { pendingInvoices, ...config } = parseConfigYaml(decodeUtf8(downloaded.bytes, fileId));
+      return { file, config, pendingInvoices };
     } catch (error) {
       if (error instanceof DriveError) throw error;
       throw corrupt(
@@ -156,24 +163,25 @@ export class DriveConfigRepository {
   private async update(
     file: DriveFileRecord,
     parentId: string,
-    config: AppConfig
+    config: AppConfig,
+    pendingInvoices: PendingInvoices = {}
   ): Promise<DriveConfigSnapshot> {
     requireExactFile(file, file.id);
-    const normalized = validateConfig(config);
+    const yaml = serializeConfigYaml({ ...config, pendingInvoices });
     await this.api.updateFile({
       fileId: file.id,
       name: DRIVE_CONFIG_NAME,
       mimeType: DRIVE_CONFIG_MIME_TYPE,
       parents: [parentId],
       properties: { ...file.properties, ...DRIVE_CONFIG_PROPERTY },
-      bytes: Array.from(new TextEncoder().encode(serializeConfigYaml(normalized))),
+      bytes: Array.from(new TextEncoder().encode(yaml)),
       supportsAllDrives: true,
       ifMatch: file.etag!,
     });
     const verified = await this.loadByFileId(file.id);
     if (
-      businessSettings(verified.config) !== businessSettings(normalized) ||
-      Object.entries(normalized.invoiceSequenceByYear).some(
+      businessSettings(verified.config) !== businessSettings(config) ||
+      Object.entries(config.invoiceSequenceByYear).some(
         ([year, sequence]) => (verified.config.invoiceSequenceByYear[year] ?? 0) < sequence
       )
     ) {
@@ -182,14 +190,31 @@ export class DriveConfigRepository {
     return verified;
   }
 
-  async replace(snapshot: DriveConfigSnapshot, config: AppConfig): Promise<DriveConfigSnapshot> {
+  async replace(
+    snapshot: DriveConfigSnapshot,
+    config: AppConfig,
+    pendingInvoices = snapshot.pendingInvoices
+  ): Promise<DriveConfigSnapshot> {
     const file = requireExactFile(snapshot.file, snapshot.file.id);
-    return this.update(file, file.parents[0], config);
+    return this.update(file, file.parents[0], config, pendingInvoices);
   }
 
   async move(snapshot: DriveConfigSnapshot, parentId: string): Promise<DriveConfigSnapshot> {
     if (!isNonEmptyString(parentId)) throw invalidResponse('Drive configuration parent is invalid');
-    const moved = await this.update(snapshot.file, parentId, snapshot.config);
+    if (
+      Object.values(snapshot.pendingInvoices ?? {}).some((claim) => claim.expiresAt > Date.now())
+    ) {
+      throw conflict(
+        'An invoice is being finalized; try moving the folder again later',
+        snapshot.file.id
+      );
+    }
+    const moved = await this.update(
+      snapshot.file,
+      parentId,
+      snapshot.config,
+      snapshot.pendingInvoices
+    );
     if (moved.file.id !== snapshot.file.id || moved.file.parents[0] !== parentId) {
       throw corrupt('Drive configuration move was not verified', snapshot.file.id);
     }

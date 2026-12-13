@@ -173,6 +173,36 @@ describe('DriveConfigRepository', () => {
     expect(api.file(CONFIG_ID)).toMatchObject({ version: '2', parents: [ROOT_ID] });
   });
 
+  it('keeps a pending invoice through settings saves and prevents moving its root', async () => {
+    const { api, repo } = repository(folder(), folder('target-root'), file());
+    const pending = {
+      'studio:2026-08': {
+        fileId: 'pdf-8',
+        operationId: 'operation-8',
+        sequence: 8,
+        expiresAt: Date.now() + 60_000,
+      },
+    };
+    const reserved = await repo.replace(snapshot(), config, pending);
+    const saved = await repo.replace(reserved, { ...config, calendarName: 'Changed' });
+    expect(saved.config).not.toHaveProperty('pendingInvoices');
+    expect(saved.pendingInvoices).toEqual(pending);
+    await expect(repo.move(saved, 'target-root')).rejects.toMatchObject({ code: 'conflict' });
+    expect(api.file(CONFIG_ID).parents).toEqual([ROOT_ID]);
+
+    await repo.replace(saved, saved.config, {});
+    expect(new TextDecoder().decode(api.file(CONFIG_ID).bytes)).not.toContain('pendingInvoices');
+  });
+
+  it.each([
+    ['missing file ID', { operationId: 'op', sequence: 8, expiresAt: 0 }],
+    ['sequence above the counter', { fileId: 'pdf', operationId: 'op', sequence: 9, expiresAt: 0 }],
+  ])('rejects a pending invoice with %s', async (_, claim) => {
+    const yaml = `${serializeConfigYaml(config)}\npendingInvoices:\n  studio:2026-08: ${JSON.stringify(claim)}`;
+    const { repo } = repository(folder(), file({}, yaml));
+    await expect(repo.loadByFileId(CONFIG_ID)).rejects.toMatchObject({ code: 'corrupt' });
+  });
+
   it('preserves a typed stale-ETag conflict', async () => {
     const { repo } = repository(folder(), file({ etag: '"current"' }));
 

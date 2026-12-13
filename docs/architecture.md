@@ -74,6 +74,7 @@ The YAML fields are:
 | `studios.<name>`        | `fullName`, `address`, `invoiceEmail`, `rateTiers`, optional `color` |
 | `rateTiers[]`           | `minStudents`, `maxStudents` (last tier: `null`), positive `rate`    |
 | `invoiceSequenceByYear` | Four-digit year → greatest allocated non-negative safe integer       |
+| `pendingInvoices`       | Optional map from `studioSlug:YYYY-MM` to PDF creation reservations  |
 
 Tiers cover consecutive student counts starting at one, without gaps/overlaps;
 the last tier is unbounded. YAML parsing accepts legacy `calendarUrl` only to
@@ -123,13 +124,25 @@ counters are preserved, but changed business settings, file identity, drive, or
 parent cause a conflict. The UI reloads the fresh config and reports the error;
 the user repeats the edit. Validation failures retain the draft and show the error.
 
-Finalization refreshes the root/catalog, checks conflicts, and allocates one above
-the greater of the yearly config counter and scanned PDF maximum. It commits the
-counter with ETag compare-and-swap before rendering/uploading. Allocation retries
-ETag conflicts up to three attempts. A later failure leaves a deliberate number
-gap; there is no reservation file. Re-finalization keeps the existing number and
-updates the exact PDF conditionally. Ambiguous writes require verified state;
-conflicting/changed files are not silently overwritten.
+First-time finalization scans the catalog and allocates one above the greater of
+the yearly counter and scanned PDF maximum. Before rendering, one conditional
+config write advances the counter and reserves the studio/month. A reservation
+stores `sequence`, `operationId`, a pre-generated Drive `fileId` and `expiresAt`
+(Unix milliseconds). Allocation retries ETag conflicts up to three attempts.
+Another device can finalize a different invoice, but a live reservation blocks
+the same key and prevents moving the config. Settings saves preserve reservations.
+
+After a crash, a retry can take over after five minutes. A reported failure
+expires the reservation immediately if Drive is reachable. A retry checks the
+reserved file directly and stops if it already exists. Otherwise it consumes a
+new number and **reuses the file ID**: Drive rejects a second create with the
+same ID even if the first upload arrives late. A verified upload clears only
+its own reservation, leaving any number gaps intact. Re-finalization keeps the
+existing number and updates the exact PDF conditionally.
+
+Finish in-flight uploads and update all devices before using this protocol.
+Older clients reject YAML containing `pendingInvoices` and cannot protect
+uploads they already started. The serializer omits an empty map.
 
 Finalization and re-finalization reject inputs whose business settings differ
 from the refreshed cloud config; counters alone do not invalidate inputs.

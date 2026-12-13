@@ -1,4 +1,4 @@
-import { validateConfig } from '../config/schema.js';
+import { validateConfig, type PendingInvoices } from '../config/schema.js';
 import { finalizedFilename, studioSlug } from '../invoice/finalization.js';
 import { sha256Hex } from '../invoice/sourceFingerprint.js';
 import type { AppConfig, Invoice, ParsedClass } from '../types.js';
@@ -38,6 +38,10 @@ import {
 
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const INVOICE_NUMBER_PATTERN = /^([1-9]\d*)\/(\d{4})$/;
+const CLAIM_DURATION_MS = 5 * 60_000;
+const MAX_CLAIM_RETRIES = 2;
+
+type InvoiceClaim = PendingInvoices[string];
 
 export interface FinalizationInput {
   key: InvoiceKey;
@@ -117,6 +121,22 @@ function invalidState(message: string): DriveStoreError {
 
 function keyEquals(left: InvoiceKey | null, right: InvoiceKey): boolean {
   return left?.studioSlug === right.studioSlug && left.monthKey === right.monthKey;
+}
+
+function matchesClaim(current: InvoiceClaim | undefined, claim: InvoiceClaim): boolean {
+  return (
+    current?.fileId === claim.fileId &&
+    current.operationId === claim.operationId &&
+    current.sequence === claim.sequence
+  );
+}
+
+function claimConflict(): DriveStoreError {
+  return new DriveStoreError(
+    'conflict',
+    'Another device may be finalizing this invoice. Refresh and retry.',
+    true
+  );
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -400,10 +420,12 @@ export class DriveInvoiceStore {
     }
   }
 
-  /** Reserve the number with a conditional config write before rendering/uploading. */
+  /** Claim the key and reserve its number in one conditional config write. */
   async finalize(input: FinalizationInput): Promise<DriveMutationResult> {
     try {
       const yearKey = String(this.requireInputYear(input));
+      const key = `${input.key.studioSlug}:${input.key.monthKey}`;
+      let generatedClaim: InvoiceClaim | undefined;
       for (let attempt = 0; ; attempt += 1) {
         const current = await this.refreshInternal(this.currentSources);
         this.requireCurrentSettings(input, current);
@@ -415,40 +437,69 @@ export class DriveInvoiceStore {
             false
           );
         }
+        const pending = current.config.pendingInvoices?.[key];
+        if (pending) {
+          if (pending.expiresAt > Date.now() && !matchesClaim(generatedClaim, pending)) {
+            throw claimConflict();
+          }
+          // A completed upload may not be visible in the folder listing yet.
+          const existing = await this.api
+            .getFile({ fileId: pending.fileId, supportsAllDrives: true })
+            .catch((error: unknown) => {
+              if (error instanceof DriveError && error.code === 'notFound') return null;
+              throw error;
+            });
+          if (existing) throw claimConflict();
+        }
+        const { invoiceSequenceByYear } = current.config.config;
         const sequence =
           Math.max(
-            current.config.config.invoiceSequenceByYear[yearKey] ?? 0,
+            invoiceSequenceByYear[yearKey] ?? 0,
             current.scan.maxSequenceByYear[yearKey] ?? 0
           ) + 1;
         if (!Number.isSafeInteger(sequence)) {
           throw new DriveStoreError('corrupt', 'Invoice sequence cannot be incremented', false);
         }
+        // Reuse the ID, never the number: Drive rejects a delayed second create at this ID.
+        const claim: InvoiceClaim = {
+          fileId:
+            pending?.fileId ?? this.requireGeneratedValue(await this.generateFileId(), 'file'),
+          operationId: this.requireGeneratedValue(this.createOperationId(), 'operation'),
+          sequence,
+          expiresAt: Date.now() + CLAIM_DURATION_MS,
+        };
         let config: DriveConfigSnapshot;
         try {
-          config = await this.repository.replace(current.config, {
-            ...current.config.config,
-            invoiceSequenceByYear: {
-              ...current.config.config.invoiceSequenceByYear,
-              [yearKey]: sequence,
+          config = await this.repository.replace(
+            current.config,
+            {
+              ...current.config.config,
+              invoiceSequenceByYear: { ...invoiceSequenceByYear, [yearKey]: sequence },
             },
-          });
+            { ...current.config.pendingInvoices, [key]: claim }
+          );
         } catch (error) {
-          if (isEtagConflict(error) && attempt < 2) continue;
+          if (!isEtagConflict(error) || attempt >= MAX_CLAIM_RETRIES) throw error;
+          // A 412 can follow an applied write. Only a newly generated ID identifies our attempt.
+          if (!pending) generatedClaim = claim;
+          continue;
+        }
+        if (!matchesClaim(config.pendingInvoices?.[key], claim)) throw claimConflict();
+        try {
+          const invoiceNumber = `${sequence}/${yearKey}`;
+          const source = await this.uploadAllocated(input, current, invoiceNumber, key, claim);
+          const snapshot = await this.rescan(
+            config,
+            current.stagedRoot,
+            this.replaceSource(this.currentSources, source)
+          );
+          const entry = this.requireFreshResult(snapshot.scan, claim.fileId);
+          snapshot.config = await this.finishClaim(config, key, claim, 'verified');
+          return { entry, snapshot };
+        } catch (error) {
+          await this.finishClaim(config, key, claim, 'failed');
           throw error;
         }
-        // Never reuse a reserved number, even when rendering or upload fails.
-        const invoiceNumber = `${sequence}/${yearKey}`;
-        const { fileId, source } = await this.uploadAllocated(
-          input,
-          current.stagedRoot,
-          invoiceNumber
-        );
-        const snapshot = await this.rescan(
-          config,
-          current.stagedRoot,
-          this.replaceSource(this.currentSources, source)
-        );
-        return { entry: this.requireFreshResult(snapshot.scan, fileId), snapshot };
       }
     } catch (error) {
       throw mapLowerError(error);
@@ -659,22 +710,31 @@ export class DriveInvoiceStore {
 
   private async uploadAllocated(
     input: FinalizationInput,
-    stagedRoot: StagedDriveRoot,
-    invoiceNumber: string
-  ): Promise<{ fileId: string; source: CurrentInvoiceSource }> {
+    current: DriveStoreSnapshot,
+    invoiceNumber: string,
+    key: string,
+    claim: InvoiceClaim
+  ): Promise<CurrentInvoiceSource> {
     const source = await this.sourceForInput(input, invoiceNumber);
     const bytes = await this.render(source, invoiceNumber);
-    const operationId = this.requireGeneratedValue(this.createOperationId(), 'operation');
-    const fileId = this.requireGeneratedValue(await this.generateFileId(), 'file');
+    const { fileId, operationId } = claim;
     const properties = await this.pdfProperties(source, invoiceNumber, operationId, bytes);
     const expectation = this.pdfExpectation(
-      stagedRoot,
+      current.stagedRoot,
       fileId,
       invoiceNumber,
       input.key,
       properties,
       bytes
     );
+    const latest = await this.repository.loadByFileId(current.config.file.id);
+    if (
+      !matchesClaim(latest.pendingInvoices?.[key], claim) ||
+      latest.file.parents[0] !== current.stagedRoot.root.folderId
+    ) {
+      throw claimConflict();
+    }
+    this.requireCurrentSettings(input, { ...current, config: latest });
     const created = await this.api.createFile({
       fileId,
       name: expectation.filename,
@@ -686,7 +746,31 @@ export class DriveInvoiceStore {
     });
     // Byte integrity is proven by the following scan (Drive SHA-256 or download vs lotusPdfSha256).
     requirePdfRecord(created, expectation);
-    return { fileId, source };
+    return source;
+  }
+
+  private async finishClaim(
+    config: DriveConfigSnapshot,
+    key: string,
+    claim: InvoiceClaim,
+    outcome: 'verified' | 'failed'
+  ): Promise<DriveConfigSnapshot> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        // Try the reservation's ETag first. Only a conflicting write requires another read.
+        if (attempt > 0) config = await this.repository.loadByFileId(config.file.id);
+        if (!matchesClaim(config.pendingInvoices?.[key], claim)) return config;
+        const pending = { ...config.pendingInvoices };
+        // A failed create may still arrive. Allow immediate retry, but keep its file ID.
+        if (outcome === 'verified') delete pending[key];
+        else pending[key] = { ...claim, expiresAt: 0 };
+        return await this.repository.replace(config, config.config, pending);
+      } catch (error) {
+        if (isEtagConflict(error) && attempt < MAX_CLAIM_RETRIES) continue;
+        // Cleanup is best effort: an unreleased claim will expire without changing the result.
+        return config;
+      }
+    }
   }
 
   private async verifyAmbiguousPdfUpdate(expectation: ExactPdfExpectation): Promise<boolean> {

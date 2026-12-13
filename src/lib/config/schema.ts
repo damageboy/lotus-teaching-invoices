@@ -96,6 +96,21 @@ const InvoiceSequenceByYearSchema = z.record(
   z.number().int().nonnegative().safe('invoice sequence must be a non-negative safe integer')
 );
 
+const PendingInvoicesSchema = z.record(
+  z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*:[1-9]\d{3}-(0[1-9]|1[0-2])$/),
+  z
+    .object({
+      fileId: z.string().regex(/^[\w-]+$/),
+      operationId: z.string().min(1),
+      sequence: z.number().int().positive().safe(),
+      expiresAt: z.number().int().nonnegative().safe(),
+    })
+    .strict()
+);
+
+export type PendingInvoices = z.infer<typeof PendingInvoicesSchema>;
+type StoredConfig = AppConfig & { pendingInvoices?: PendingInvoices };
+
 const ConfigSchema = z
   .object({
     teacher: TeacherInfoSchema,
@@ -187,7 +202,23 @@ export function validateConfig(raw: unknown): AppConfig {
   return config;
 }
 
-export function parseConfigYaml(raw: string): AppConfig {
+// Reservations travel with the counter in Drive, never in an editable settings draft.
+function validateStoredConfig(raw: unknown): StoredConfig {
+  if (!raw || typeof raw !== 'object' || !('pendingInvoices' in raw)) return validateConfig(raw);
+  const { pendingInvoices, ...settings } = raw;
+  const config = validateConfig(settings);
+  const pending = PendingInvoicesSchema.parse(pendingInvoices);
+  for (const [key, claim] of Object.entries(pending)) {
+    const year = key.split(':')[1].slice(0, 4);
+    if (claim.sequence > (config.invoiceSequenceByYear[year] ?? 0)) {
+      throw new AppError(`Pending invoice ${key} exceeds the ${year} counter`, 'INVALID_CONFIG');
+    }
+  }
+  if (Object.keys(pending).length === 0) return config;
+  return { ...config, pendingInvoices: pending };
+}
+
+export function parseConfigYaml(raw: string): StoredConfig {
   let parsed: unknown;
   try {
     parsed = parseYaml(raw);
@@ -197,11 +228,11 @@ export function parseConfigYaml(raw: string): AppConfig {
       'INVALID_CONFIG'
     );
   }
-  return validateConfig(parsed);
+  return validateStoredConfig(parsed);
 }
 
-export function serializeConfigYaml(config: AppConfig): string {
-  return stringifyYaml(validateConfig(config));
+export function serializeConfigYaml(config: StoredConfig): string {
+  return stringifyYaml(validateStoredConfig(config));
 }
 
 export interface LegacyLocalConfig {
