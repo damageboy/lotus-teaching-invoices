@@ -14,7 +14,7 @@ function inspect(apk: string) {
 type Report = ReturnType<typeof inspect>;
 
 function metadata({ certs, badging }: Report) {
-  const signer = /^Signer #1 certificate SHA-256 digest: (\S+)$/m.exec(certs)?.[1];
+  const signer = /^(?:Signer #1|V2 Signer:) certificate SHA-256 digest: (\S+)$/m.exec(certs)?.[1];
   if (!/^Number of signers: 1$/m.test(certs) || signer !== SIGNER_SHA256) {
     throw new Error('Expected only the v0.11.0 release signer');
   }

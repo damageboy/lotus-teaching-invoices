@@ -17,6 +17,13 @@ it('accepts a correctly signed ARM64 upgrade matching the tag', () => {
   expect(() => verifyAndroidRelease('v0.11.0', candidate, previous)).not.toThrow();
 });
 
+it('recognizes the SDK 37 V2 signer label without accepting a different certificate', () => {
+  const certs = candidate.certs.replace('Signer #1', 'V2 Signer:');
+  expect(() => verifyAndroidRelease('v0.11.0', { ...candidate, certs }, previous)).not.toThrow();
+  const wrong = { ...candidate, certs: certs.replace('4c575abd', '00000000') };
+  expect(() => verifyAndroidRelease('v0.11.0', wrong, previous)).toThrow(/signer/);
+});
+
 it.each([
   ['teaching_invoices', 'teaching-invoices', /package/],
   ['arm64-v8a', 'x86_64', /ABI/],
