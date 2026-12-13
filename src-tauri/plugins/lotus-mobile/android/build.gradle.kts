@@ -24,4 +24,6 @@ android {
 dependencies {
     implementation("com.google.android.gms:play-services-auth:21.6.0")
     implementation(project(":tauri-android"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

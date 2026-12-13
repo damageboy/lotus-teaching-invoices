@@ -68,6 +68,18 @@ jobs:
         env:
           CI: true
 
+      - name: Test Android update selection and validation
+        working-directory: src-tauri/gen/android
+        run: ./gradlew :tauri-plugin-lotus-mobile:testReleaseUnitTest
+
+      - name: Download latest stable APK for upgrade verification
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern 'Lotus.Teaching.Invoices_*_android-arm64.apk' \
+            --output "$RUNNER_TEMP/stable.apk"
+
       - name: Verify release APK
         id: release
         run: |
@@ -89,7 +101,12 @@ jobs:
             exit 1
           fi
 
-          "$apksigner" verify --verbose --print-certs "$apk"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            PATH="${apksigner%/*}:$PATH" bun scripts/verify-android-release.ts \
+              "$GITHUB_REF_NAME" "$apk" "$RUNNER_TEMP/stable.apk"
+          else
+            "$apksigner" verify --verbose --print-certs "$apk"
+          fi
           bun run verify:android-oauth-artifact "$apk"
           sha256sum "$apk"
           printf 'apk=%s\n' "$apk" >> "$GITHUB_OUTPUT"

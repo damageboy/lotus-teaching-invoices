@@ -268,6 +268,18 @@
           "markdownDescription": "Denies the authorize command without any pre-configured scope."
         },
         {
+          "description": "Enables the checkForUpdate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-checkForUpdate",
+          "markdownDescription": "Enables the checkForUpdate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the checkForUpdate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-checkForUpdate",
+          "markdownDescription": "Denies the checkForUpdate command without any pre-configured scope."
+        },
+        {
           "description": "Enables the clearAccessToken command without any pre-configured scope.",
           "type": "string",
           "const": "allow-clearAccessToken",
@@ -278,6 +290,18 @@
           "type": "string",
           "const": "deny-clearAccessToken",
           "markdownDescription": "Denies the clearAccessToken command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the installUpdate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-installUpdate",
+          "markdownDescription": "Enables the installUpdate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the installUpdate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-installUpdate",
+          "markdownDescription": "Denies the installUpdate command without any pre-configured scope."
         },
         {
           "description": "Enables the openPdf command without any pre-configured scope.",
@@ -292,10 +316,10 @@
           "markdownDescription": "Denies the openPdf command without any pre-configured scope."
         },
         {
-          "description": "Allows native Google authorization and cached PDF opening on Android.\n#### This default permission set includes:\n\n- `allow-authorize`\n- `allow-clearAccessToken`\n- `allow-openPdf`",
+          "description": "Allows Google authorization, cached PDF opening and signed Lotus updates on Android.\n#### This default permission set includes:\n\n- `allow-authorize`\n- `allow-clearAccessToken`\n- `allow-openPdf`\n- `allow-checkForUpdate`\n- `allow-installUpdate`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows native Google authorization and cached PDF opening on Android.\n#### This default permission set includes:\n\n- `allow-authorize`\n- `allow-clearAccessToken`\n- `allow-openPdf`"
+          "markdownDescription": "Allows Google authorization, cached PDF opening and signed Lotus updates on Android.\n#### This default permission set includes:\n\n- `allow-authorize`\n- `allow-clearAccessToken`\n- `allow-openPdf`\n- `allow-checkForUpdate`\n- `allow-installUpdate`"
         }
       ]
     }

@@ -65,7 +65,7 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ['**/src-tauri/**'] },
   },
-  envPrefix: ['VITE_', 'TAURI_ENV_*'],
+  envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   build: {
     target: 'safari13',
     minify: !process.env.TAURI_ENV_DEBUG ? 'esbuild' : false,

@@ -11,6 +11,7 @@ interface Props {
   calendarLoading: boolean;
   calendarError: string | null;
   onRefresh: () => void | Promise<void>;
+  notification?: ReactNode;
   children: ReactNode;
 }
 
@@ -31,6 +32,7 @@ export function MobileAppShell({
   calendarLoading,
   calendarError,
   onRefresh,
+  notification,
   children,
 }: Props) {
   const refreshLabel = calendarLoading ? 'Syncing' : 'Refresh calendar';
@@ -75,6 +77,7 @@ export function MobileAppShell({
           <span>{refreshStatus}</span>
         </button>
       </header>
+      {notification}
 
       {calendarError && calendarActionsEnabled && (
         <div

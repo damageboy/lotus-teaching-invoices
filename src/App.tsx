@@ -21,7 +21,8 @@ import { InvoicesTab } from './components/InvoicesTab';
 import { IncomeTab } from './components/IncomeTab';
 import { RatesTab } from './components/RatesTab';
 import { LogPanel } from './components/LogPanel';
-import { UpdateNotification } from './components/UpdateNotification';
+import { useAppUpdates } from './components/AppUpdates';
+import { APP_IS_OFFICIAL } from './lib/version';
 import { CalendarPermissionPrompt } from './components/CalendarPermissionPrompt';
 import { DriveFolderDialog } from './components/setup/DriveFolderDialog';
 import { SetupWizard } from './components/setup/SetupWizard';
@@ -160,6 +161,7 @@ export default function App() {
     tabs.activeTab === 'invoices' && invoiceSources.ready,
     driveInvoices.refresh
   );
+  const updates = useAppUpdates(APP_IS_OFFICIAL, isDirty || driveInvoices.operationKey !== null);
 
   function handleAddStudio(name: string) {
     const usedHexes = Object.values(config.studios)
@@ -255,6 +257,7 @@ export default function App() {
             saveError={configSaveError}
             onUpdate={updateConfig}
             onSave={save}
+            updateCheck={updates.checkButton}
             onRequestCalendarEditing={
               googleAuthorization.hasCalendarWrite
                 ? undefined
@@ -268,8 +271,8 @@ export default function App() {
   );
 
   return (
-    <div className="flex flex-col h-screen bg-white">
-      <UpdateNotification />
+    <div className="flex flex-col h-screen bg-white" inert={updates.installing}>
+      {layout === 'desktop' && updates.banner}
       <CalendarPermissionPrompt
         open={
           setupReadiness.status === 'ready' && !tabs.wizardOpen && googleAuthorization.promptOpen
@@ -327,6 +330,7 @@ export default function App() {
       ) : (
         <MobileAppShell
           activeTab={tabs.visibleTab}
+          notification={updates.banner}
           onSelectTab={(tab) => tabs.selectTab(tab, true)}
           disabledTabs={tabs.disabledTabs}
           calendarActionsEnabled={!tabs.setupBlocked}

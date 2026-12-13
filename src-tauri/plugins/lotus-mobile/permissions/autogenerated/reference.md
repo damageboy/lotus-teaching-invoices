@@ -1,12 +1,14 @@
 ## Default Permission
 
-Allows native Google authorization and cached PDF opening on Android.
+Allows Google authorization, cached PDF opening and signed Lotus updates on Android.
 
 #### This default permission set includes the following:
 
 - `allow-authorize`
 - `allow-clearAccessToken`
 - `allow-openPdf`
+- `allow-checkForUpdate`
+- `allow-installUpdate`
 
 ## Permission Table
 
@@ -15,7 +17,6 @@ Allows native Google authorization and cached PDF opening on Android.
 <th>Identifier</th>
 <th>Description</th>
 </tr>
-
 
 <tr>
 <td>
@@ -46,6 +47,32 @@ Denies the authorize command without any pre-configured scope.
 <tr>
 <td>
 
+`lotus-mobile:allow-checkForUpdate`
+
+</td>
+<td>
+
+Enables the checkForUpdate command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lotus-mobile:deny-checkForUpdate`
+
+</td>
+<td>
+
+Denies the checkForUpdate command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `lotus-mobile:allow-clearAccessToken`
 
 </td>
@@ -65,6 +92,32 @@ Enables the clearAccessToken command without any pre-configured scope.
 <td>
 
 Denies the clearAccessToken command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lotus-mobile:allow-installUpdate`
+
+</td>
+<td>
+
+Enables the installUpdate command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`lotus-mobile:deny-installUpdate`
+
+</td>
+<td>
+
+Denies the installUpdate command without any pre-configured scope.
 
 </td>
 </tr>

@@ -1,4 +1,10 @@
-const COMMANDS: &[&str] = &["authorize", "clearAccessToken", "openPdf"];
+const COMMANDS: &[&str] = &[
+    "authorize",
+    "clearAccessToken",
+    "openPdf",
+    "checkForUpdate",
+    "installUpdate",
+];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)

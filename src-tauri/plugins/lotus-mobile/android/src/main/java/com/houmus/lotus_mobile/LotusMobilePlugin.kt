@@ -3,9 +3,13 @@ package com.houmus.lotus_mobile
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -20,6 +24,9 @@ import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 @InvokeArg
 class AuthorizeRequest {
@@ -47,10 +54,95 @@ class OpenPdfArgs {
     lateinit var path: String
 }
 
+@InvokeArg
+class UpdateArgs {
+    lateinit var version: String
+}
+
 @TauriPlugin
 class LotusMobilePlugin(
     private val activity: Activity,
 ) : Plugin(activity) {
+    private val updating = AtomicBoolean()
+    private var offer: AndroidUpdate? = null
+
+    private fun canInstall(): Boolean = if (Build.VERSION.SDK_INT >= 26) {
+        activity.packageManager.canRequestPackageInstalls()
+    } else {
+        @Suppress("DEPRECATION")
+        Settings.Secure.getInt(activity.contentResolver, Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
+    }
+
+    private fun finishUpdate(invoke: Invoke, result: JSObject) {
+        updating.set(false)
+        invoke.resolve(result)
+    }
+
+    private fun runUpdate(invoke: Invoke, work: () -> Unit) {
+        thread(name = "Lotus update") {
+            try {
+                work()
+            } catch (error: Exception) {
+                val status = when (error) {
+                    is SignerMismatch -> "signerMismatch"
+                    is RateLimited -> "limited"
+                    is IOException -> "offline"
+                    else -> "unavailable"
+                }
+                finishUpdate(invoke, JSObject().put("status", status))
+            }
+        }
+    }
+
+    @Command
+    fun checkForUpdate(invoke: Invoke) {
+        if (activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 ||
+            !updating.compareAndSet(false, true)) return invoke.reject("Updates unavailable")
+        offer = null
+        runUpdate(invoke) {
+            val installed = activity.packageManager.getPackageInfo(activity.packageName, 0)
+            val update = latestUpdate(requireNotNull(installed.versionName))
+            offer = update
+            val result = if (update == null) JSObject().put("status", "current") else {
+                JSObject().put("status", "available").put("version", update.version)
+                    .put("size", update.size).put("needsPermission", !canInstall())
+            }
+            finishUpdate(invoke, result)
+        }
+    }
+
+    @Command
+    fun installUpdate(invoke: Invoke) {
+        val version = invoke.parseArgs(UpdateArgs::class.java).version
+        if (!updating.compareAndSet(false, true)) return invoke.reject("Update already in progress")
+        if (offer?.version != version) return finishUpdate(invoke, JSObject().put("status", "unavailable"))
+        continueUpdate(invoke, requestPermission = true)
+    }
+
+    @ActivityCallback
+    fun installPermissionResult(invoke: Invoke, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+        // Android settings can return RESULT_CANCELED even when access was granted.
+        continueUpdate(invoke, requestPermission = false)
+    }
+
+    private fun continueUpdate(invoke: Invoke, requestPermission: Boolean) {
+        try {
+            if (canInstall()) return runUpdate(invoke) {
+                val status = activity.installVerified(requireNotNull(offer))
+                finishUpdate(invoke, JSObject().put("status", status))
+            }
+            if (!requestPermission) return finishUpdate(invoke, JSObject().put("status", "denied"))
+            val settings = if (Build.VERSION.SDK_INT >= 26) {
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${activity.packageName}".toUri())
+            } else {
+                Intent(Settings.ACTION_SECURITY_SETTINGS)
+            }
+            startActivityForResult(invoke, settings, "installPermissionResult")
+        } catch (_: RuntimeException) {
+            finishUpdate(invoke, JSObject().put("status", "denied"))
+        }
+    }
+
     @Command
     fun authorize(invoke: Invoke) {
         try {

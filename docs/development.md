@@ -153,6 +153,53 @@ test roots. Record candidate commit, version, commands/results, signing identity
 and external evidence. Workflow artifact creation alone does not verify these
 product flows.
 
+### Promote an Android update
+
+Use a new `vX.Y.Z` tag. Before upload, the Android job downloads the ARM64 APK
+from GitHub's latest stable release, not the newest prerelease. It verifies both
+signatures against the v0.11.0 certificate, package `com.houmus.teaching_invoices`
+and `arm64-v8a` only. The candidate's `versionName` must match the tag without
+`v`, and its `versionCode` must exceed the stable APK's (11000 for v0.11.0).
+If the baseline is unavailable, restore access rather than skipping the check.
+Manual branch builds don't need a baseline and don't publish.
+
+1. Wait for **both Android and macOS jobs** on the same tag to succeed. Keep
+   the shared release marked as a prerelease until then. Check the macOS assets
+   above and `Lotus.Teaching.Invoices_X.Y.Z_android-arm64.apk`; compare the APK's
+   GitHub SHA-256 digest with the Android job log.
+2. If another release became stable during testing, repeat the check against
+   that APK. With SDK Build Tools (`apksigner`, `aapt2`) on `PATH`, run
+   `bun scripts/verify-android-release.ts vX.Y.Z candidate.apk stable.apk`.
+3. After release checks, clear **Pre-release** and set **Latest** in GitHub.
+   Verify `/repos/damageboy/lotus-teaching-invoices/releases/latest` returns the
+   intended tag and APK. Android uses this release, not macOS `latest.json`.
+
+For a bad release, stop offering it and restore the last good release as Latest.
+Already upgraded devices cannot downgrade in place. Ship the fix (or revert the
+code) under a new, higher version with a `versionCode` above **every distributed
+build**, signed by the same certificate. Don't replace an APK under an old tag.
+
+### Test the user-confirmed upgrade
+
+On ARM64 devices or emulators at **API 24, 26 and 36**, use release-signed APKs
+and disposable data. Versions without the updater (including v0.11.0) need a
+one-time manual install: open the first updater-enabled GitHub APK over the
+existing app and confirm **Update**. Do not uninstall or use a debug signer.
+
+1. Start with an updater-enabled build older than the stable release. Record
+   a saved setting and note `versionName` and `versionCode` from
+   `adb shell dumpsys package com.houmus.teaching_invoices`. The app should
+   offer the latest stable version, never a newer prerelease.
+2. Check for updates and choose the upgrade. With installation from unknown
+   sources blocked, verify no install occurs. API 24 uses the global **Unknown
+   sources** setting; API 26 and 36 use **Allow from this source** for Lotus.
+   Grant access on the test device, return and retry as needed.
+3. Cancel Android's installer and confirm the old version still runs. Retry,
+   explicitly confirm **Update** in Android, then reopen Lotus. Verify the new
+   version and code, retained setting and no repeat offer. Restore the original
+   install permission. Record results per API; `adb install -r` alone does not
+   test user confirmation.
+
 Source-backed contracts: [architecture](architecture.md),
 [onboarding](onboarding.md). Official setup references:
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/),

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { AppConfig, RateTier, TeacherInfo, BankDetails } from '../../lib/types';
 import { nextUnusedColor } from '../../lib/studioColors';
 import type { AppLayout } from '../../hooks/useCompactLayout';
@@ -30,6 +30,7 @@ interface Props {
   saveError: string | null;
   onUpdate: (c: AppConfig) => void;
   onSave: () => Promise<void>;
+  updateCheck?: ReactNode;
   onRequestCalendarEditing?: () => void;
 }
 
@@ -43,6 +44,7 @@ export function RatesTab({
   saveError,
   onUpdate,
   onSave,
+  updateCheck,
   onRequestCalendarEditing,
 }: Props) {
   const [saving, setSaving] = useState(false);
@@ -388,7 +390,8 @@ export function RatesTab({
         </>
       )}
 
-      <div className="flex justify-end pt-2">
+      <div className="flex items-center justify-end pt-2">
+        {updateCheck}
         <VersionBadge />
       </div>
     </div>
